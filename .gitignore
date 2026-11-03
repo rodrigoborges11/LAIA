@@ -1,0 +1,8 @@
+data/
+*.zip
+*.csv
+*.parquet
+.venv/
+__pycache__/
+mlruns/
+.DS_Store
