@@ -2,7 +2,7 @@ import shutil, urllib.request, zipfile
 from pathlib import Path
 
 URL = "https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{y}_{m}.zip"
-RAW = Path("data/raw")
+RAW = Path("data")
 
 RAW.mkdir(parents=True, exist_ok=True)
 for y in (2022, 2023):
