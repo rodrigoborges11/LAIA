@@ -2,7 +2,11 @@ data/
 *.zip
 *.csv
 *.parquet
+*.pkl
 .venv/
 __pycache__/
+*.pyc
 mlruns/
+mlartifacts/
 .DS_Store
+.env

@@ -151,18 +151,17 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 **Sexta 6**
 
 - [X] Criar as VMs
-- [ ] Nas duas VMs: copiar a chave SSH, mudar a password por omissão e atualizar o sistema
-- [ ] Pedir IP estático para as duas
-- [ ] Instalar o Docker (e Docker Compose) nas duas, começando pela VM1 (desbloqueia o Duarte)
-- [ ] Testar a rede: saída para `github.com` e `ghcr.io` nas duas, e ligação da VM2 à VM1 (se falhar, contactar o Helpdesk do DEI)
+- [X] Nas duas VMs: copiar a chave SSH, mudar a password por omissão e atualizar o sistema
+- [X] Instalar o Docker (e Docker Compose) nas duas, começando pela VM1 (desbloqueia o Duarte)
+- [X] Testar a rede: saída para `github.com` e `ghcr.io` nas duas, e ligação da VM2 à VM1 (se falhar, contactar o Helpdesk do DEI)
 - [X] Ver o mecanismo de registo do endpoint
 - [ ] Esqueleto do repositório, por esta ordem:
-  - [ ] Criar o repositório novo já como privado (segurança do runner self-hosted) e convidar os outros 3 e os docentes
-  - [ ] Estrutura de pastas (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`)
-  - [ ] `pyproject.toml` com Python 3.12 e `uv`, e o `uv.lock` gerado
-  - [ ] `.gitignore` com os dados, os modelos (`*.pkl`) e as pastas do MLflow (`mlruns/`)
-  - [ ] `.pre-commit-config.yaml` com as verificações decididas
-  - [ ] README inicial com os passos para instalar o ambiente
+
+  - [X] Estrutura de pastas (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`)
+  - [X] `pyproject.toml` com Python 3.12 e `uv`, e o `uv.lock` gerado
+  - [X] `.gitignore` com os dados, os modelos (`*.pkl`) e as pastas do MLflow (`mlruns/`)
+  - [X] `.pre-commit-config.yaml` com as verificações decididas
+  - [X] README inicial com os passos para instalar o ambiente
   - [ ] Workflow de testes (lint + pre-commit + pytest) em cada PR e em cada push às branches dos developers, nos runners do GitHub e rápido
   - [ ] Primeiro commit na `main` e avisar o grupo para criarem as branches a partir dele
   - [ ] **Só no fim**, proteger a `main`: merge só por PR, **3 aprovações** (todos menos o autor) e CI verde
