@@ -23,6 +23,19 @@ def test_flight_record_parses_bts_columns():
     assert flight.CRS_DEP_TIME == 830
 
 
+@pytest.mark.parametrize("value", ["2025-05-15", "5/15/2025 12:00:00 AM"])
+def test_flight_date_accepts_iso_and_bts_formats(value):
+    flight = FlightRecord(**{**FLIGHT, "FL_DATE": value})
+
+    assert flight.FL_DATE == date(2025, 5, 15)
+
+
+@pytest.mark.parametrize("value", ["15/05/2025", "not a date", "2025-13-01"])
+def test_invalid_flight_date_is_rejected(value):
+    with pytest.raises(ValidationError):
+        FlightRecord(**{**FLIGHT, "FL_DATE": value})
+
+
 def test_optional_fields_default_to_none():
     flight = FlightRecord(
         FL_DATE="2025-05-15", OP_UNIQUE_CARRIER="AA", ORIGIN="JFK", DEST="LAX"

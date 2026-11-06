@@ -29,6 +29,15 @@ def test_classify_returns_one_class_per_flight():
     assert response.json() == {"classifications": ["on_time"] * 3}
 
 
+def test_classify_accepts_bts_date_format():
+    flight = {**FLIGHT, "FL_DATE": "1/1/2023 12:00:00 AM"}
+
+    response = client.post("/classify", json={"instances": [flight]})
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}
+
+
 def test_classify_ignores_extra_fields():
     response = client.post(
         "/classify", json={"instances": [{**FLIGHT, "ARR_DELAY": 42.0}]}
