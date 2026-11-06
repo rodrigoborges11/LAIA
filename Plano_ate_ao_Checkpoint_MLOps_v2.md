@@ -1,0 +1,321 @@
+# Plano até ao Checkpoint – MLOps Atrasos de Voos (v2)
+
+Nov 3, 2026 · @alexandre · revisto a 6 Nov 2026
+
+**Checkpoint: terça, 10 de novembro.** Entregáveis: modelo baseline, versionamento de código e experiências (Git + MLflow), CI/CD, treino e serving em containers, registo do endpoint.
+
+**Princípio orientador:** primeiro uma fatia vertical a funcionar de ponta a ponta (modelo simples → MLflow → API → Docker → deploy → endpoint registado), depois melhorar. Um pipeline completo com um modelo fraco vale mais do que um bom modelo sem endpoint.
+
+---
+
+## Urgente: hoje (sexta, 6)
+
+- [x] VMs criadas: VM1 = `rborges-mei` (`10.17.0.204`; 4 vCPUs, 8 GiB, 100 GiB) e VM2 = `rborges-mei-2` (`10.17.0.240`; 4 vCPUs, 4 GiB, 30 GiB)
+- [x] Questões urgentes fechadas em equipa (ver log de decisões)
+- [ ] Criar um repositório novo no GitHub (privado) e dar acesso aos 4 · **Rodrigo**
+- [ ] Avisar o grupo de que o repositório oficial é o novo; passar para lá o que houver no antigo e arquivá-lo · **Alex**
+- [ ] Pedir IP estático para as duas VMs · **Rodrigo**
+- [ ] Verificar se o mecanismo de registo do endpoint já existe e que requisitos impõe (porta, URL, health check) · **Rodrigo**
+- [ ] Fechar as interfaces entre blocos (secção seguinte) · **Todos**
+
+---
+
+## Tutorial de referência
+
+O tutorial fornecido serve só para ter uma noção de como um pipeline destes pode ser montado. Não é o baseline do projeto e as nossas decisões não dependem dele.
+
+Para consulta, mostra por exemplo:
+- Workflows do GitHub Actions encadeados (CI → treino → staging → deploy)
+- Imagens Docker de treino e serving publicadas num registry
+- Promoção de modelos no MLflow Model Registry
+- Um quality gate antes da promoção (exercício 2)
+
+---
+
+## Interfaces a fechar no primeiro dia
+
+Estas decisões permitem que os quatro trabalhem em paralelo sem se bloquearem.
+
+- [ ] **Contrato de input:** lista das colunas BTS que a API aceita e usa (nomes originais, tipos, obrigatórias ou opcionais)
+- [ ] **Pré-processamento partilhado:** um único módulo Python importado pelo treino e pela API
+- [x] **Formato do artefacto:** um único pipeline (pré-processamento + modelo) registado no MLflow
+- [ ] **Nome do modelo no registry** (a promoção usa os aliases `staging` e `production`) · proposta do **Duarte**
+- [ ] **Mapeamento das classes:** `on_time`, `moderate_delay`, `severe_delay`
+- [ ] **Variáveis de ambiente comuns:** ex. `MLFLOW_TRACKING_URI`, `MODEL_NAME`, `MODEL_ALIAS` · proposta do **Duarte**
+
+---
+
+## Divisão por pessoa
+
+| Pessoa | Bloco | Entrega mínima no checkpoint |
+|---|---|---|
+| **A** · Alex | Dados, features, pré-processamento, treino | Script de treino parametrizável que gera um modelo baseline e regista tudo no MLflow |
+| **B** · Duarte | MLflow, Model Registry e métricas | Servidor MLflow na VM1, funções de métricas, várias runs registadas, modelo versionado e promovido com aliases |
+| **C** · Tiago | API de inferência e Docker | `/classify` com validação e testes, imagens Docker de treino e serving |
+| **D** · Rodrigo | Infraestrutura, DVC e CI/CD | VMs, DVC, runners self-hosted, workflows de testes, treino, build e deploy, endpoint registado |
+
+**Para todos:** rever os PRs dos colegas, explicar a própria parte ao grupo assim que estiver feita, registar decisões no log no fim deste documento.
+
+---
+
+## Tarefas por pessoa
+
+### A · Alex – Dados, features e treino
+
+O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples treinado cedo do que um modelo bom treinado tarde.
+
+**Sexta 6**
+- [ ] Avisar o grupo de que o repositório oficial é o novo e arquivar o antigo
+- [ ] Descarregar os dados BTS de 2022 e 2023 (24 meses): o dataset com um voo por linha, com alguma folga de colunas
+
+**Sábado 7**
+- [ ] Carregar e filtrar voos cancelados, desviados e sem atraso de chegada válido, com tipos leves (categorias, `float32`), porque a VM1 só tem 8 GiB
+- [ ] Criar a variável-alvo (`on_time` < 15 min, `moderate_delay` 15-59 min, `severe_delay` ≥ 60 min)
+- [ ] De manhã: lista das colunas que causam leakage, para o grupo validar (o Tiago precisa dela para a API)
+- [ ] EDA rápida: confirmar o número de voos, o tamanho por linha e a percentagem de cada classe; valores em falta e cardinalidade das categóricas
+- [ ] Script com seed fixa que gera as duas amostras a partir dos dados filtrados, estratificadas por classe e mês:
+  - [ ] CI: 50 voos por mês (1.200 no total), com pelo menos alguns voos de cada classe, em `tests/data/` (o Tiago e o Rodrigo precisam dela para os testes)
+  - [ ] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC
+- [ ] Feature engineering mínima (data, hora prevista, companhia, origem, destino, distância)
+- [ ] Implementar o split temporal: treino 2022, validação jan-jun 2023, teste jul-dez 2023 (o teste só se usa uma vez no fim; o modelo final é retreinado com 2022 + 2023)
+- [ ] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte
+
+**Domingo 8**
+- [ ] De manhã: treinar o baseline como um único pipeline (pré-processamento + LightGBM com pesos por classe), que trata categorias nunca vistas e valores em falta, e entregar o artefacto ao Duarte e ao Tiago
+- [ ] Treinar também o modelo de referência que prevê sempre a classe mais comum
+- [ ] Correr algumas experiências comparáveis (2 a 3 configurações)
+
+**Segunda 9**
+- [ ] Documentar as decisões de dados e features (servem para o relatório final)
+- [ ] Preparar a explicação da sua parte para a apresentação
+
+### B · Duarte – MLflow, Model Registry e métricas
+
+**Sexta 6**
+- [ ] Montar o MLflow em local com `docker-compose`: PostgreSQL para a base de dados e disco local para os artefactos
+- [ ] Propor o nome do modelo no registry e os nomes das variáveis de ambiente comuns
+
+**Sábado 7**
+- [ ] Passar o MLflow (PostgreSQL + artefactos) para a VM1, assim que o Rodrigo instalar lá o Docker
+- [ ] Helper de logging partilhado: parâmetros, métricas, artefactos e tags (commit do Git, versão dos dados do DVC, quem lançou, datas do split)
+- [ ] Funções de métricas para o treino do Alex: macro-F1 (principal), F1 por classe e matriz de confusão como artefacto
+- [ ] Convenções de nomes de experiências e runs
+- [ ] Script de promoção com os aliases `staging` e `production` (incluindo voltar atrás)
+
+**Domingo 8**
+- [ ] Registar e promover o primeiro baseline (`staging` → `production`)
+- [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
+- [ ] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
+
+**Segunda 9**
+- [ ] Confirmar que há evidência visível: várias runs, várias versões, promoção com aliases
+- [ ] Preparar a parte da demo sobre MLflow
+
+### C · Tiago – API de inferência e Docker
+
+**Sexta 6**
+- [ ] Esqueleto da API em FastAPI com `POST /classify` a usar um modelo falso (devolve sempre `on_time`)
+- [ ] Endpoint `GET /health`
+- [ ] Schema de input com `instances` e os nomes originais das colunas BTS
+
+**Sábado 7**
+- [ ] Validação de input: pedido mal formado (não é JSON, sem `instances`, lista vazia, tipo errado num campo obrigatório) é rejeitado todo, com erro a indicar o voo e o campo
+- [ ] Ignorar campos a mais; campos opcionais em falta e valores nunca vistos não dão erro
+- [ ] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
+- [ ] Testes unitários da API, usando a amostra do CI
+- [ ] Dockerfile de serving
+- [ ] Dockerfile de treino (o workflow de treino do Rodrigo precisa dele no domingo)
+
+**Domingo 8**
+- [ ] Trocar o modelo falso pelo modelo real, carregado de dentro da imagem
+- [ ] `docker-compose` de desenvolvimento (MLflow + API)
+- [ ] Testar batches pequenos e grandes e confirmar que a ordem é preservada
+
+**Segunda 9**
+- [ ] Testar o endpoint na VM2 a partir de fora, com o formato exato da avaliação
+- [ ] Preparar a parte da demo sobre a API
+
+### D · Rodrigo – Infraestrutura, DVC e CI/CD
+
+**Sexta 6**
+- [x] Criar as VMs
+- [ ] Nas duas VMs: copiar a chave SSH, mudar a password por omissão e atualizar o sistema
+- [ ] Pedir IP estático para as duas
+- [ ] Instalar o Docker (e Docker Compose) nas duas, começando pela VM1 (desbloqueia o Duarte)
+- [ ] Testar a rede: saída para `github.com` e `ghcr.io` nas duas, e ligação da VM2 à VM1 (se falhar, contactar o Helpdesk do DEI)
+- [ ] Ver o mecanismo de registo do endpoint
+- [ ] Esqueleto do repositório, por esta ordem:
+  - [ ] Criar o repositório novo já como privado (segurança do runner self-hosted) e convidar os outros 3 e os docentes
+  - [ ] Estrutura de pastas (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`)
+  - [ ] `pyproject.toml` com Python 3.12 e `uv`, e o `uv.lock` gerado
+  - [ ] `.gitignore` com os dados, os modelos (`*.pkl`) e as pastas do MLflow (`mlruns/`)
+  - [ ] `.pre-commit-config.yaml` com as verificações decididas
+  - [ ] README inicial com os passos para instalar o ambiente
+  - [ ] Workflow de testes (lint + pre-commit + pytest) em cada PR e em cada push às branches dos developers, nos runners do GitHub e rápido
+  - [ ] Primeiro commit na `main` e avisar o grupo para criarem as branches a partir dele
+  - [ ] **Só no fim**, proteger a `main`: merge só por PR, **3 aprovações** (todos menos o autor) e CI verde
+
+**Sábado 7**
+- [ ] Acrescentar as chaves SSH dos outros 3 e, quando todos entrarem, desligar o login por password
+- [ ] Partilhar com o grupo os recursos e os IPs das VMs
+- [ ] VM1: ver com `lsblk` como estão os 100 GiB e criar a pasta dos dados (`/data`)
+- [ ] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar
+- [ ] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
+- [ ] Guardar credenciais e URLs como GitHub Secrets
+- [ ] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens
+- [ ] VM2: confirmar que a porta da API está acessível dentro da rede do DEI
+
+**Domingo 8**
+- [ ] Workflow de treino no runner da VM1, com `dvc pull` antes de treinar: automático em merges na `main` que mexem no código de treino ou nos `.dvc`, e manual (`workflow_dispatch`)
+- [ ] Workflow de build e push da imagem de serving no runner da VM1, que vai buscar ao MLflow o modelo promovido e o mete dentro da imagem
+- [ ] Workflow de deploy na VM2 (descarrega e corre a imagem; limpa as imagens antigas com `docker image prune`)
+
+**Segunda 9**
+- [ ] Testar o pipeline de ponta a ponta (merge na `main` → treino → build → deploy → endpoint a responder)
+- [ ] Registar o endpoint
+- [ ] Verificar que o repositório é reproduzível (clone + README = tudo a funcionar)
+- [ ] Se houver tempo: quality gate para `staging` (macro-F1 acima do mínimo e melhor que a referência) e aprovação manual para `production`. Se não houver, fica para depois do checkpoint.
+
+---
+
+## Dependências entre tarefas
+
+**Pode começar já, sem esperar por ninguém:** Alex (descarregar os dados), Duarte (MLflow local), Tiago (API com modelo falso), Rodrigo (VMs e esqueleto do repositório).
+
+**Caminho crítico** (cada passo espera pelo anterior; um atraso aqui atrasa o checkpoint):
+dados → features → pipeline treinado → registado e promovido no MLflow → build da imagem com o modelo → deploy na VM2 → endpoint registado
+
+| Quem espera | Por quê | De quem |
+|---|---|---|
+| Todos | Esqueleto do repositório (`pyproject.toml`, pastas) para criar as branches e o ambiente | Rodrigo |
+| Duarte | Docker na VM1 para passar o MLflow para lá | Rodrigo |
+| Alex | MLflow a correr, helper de logging e funções de métricas | Duarte |
+| Rodrigo | Dados e amostra de desenvolvimento para versionar no DVC | Alex |
+| Tiago | Lista de features para fechar os campos obrigatórios da API | Alex |
+| Tiago | Pipeline treinado para trocar o modelo falso pelo real | Alex |
+| Tiago e Rodrigo | Nome do modelo no registry e variáveis de ambiente | Duarte |
+| Tiago e Rodrigo | Amostra do CI (`tests/data/`) para os testes | Alex |
+| Rodrigo | Dockerfiles de serving e de treino para os workflows | Tiago |
+| Rodrigo | MLflow na VM1, modelo promovido e script de promoção para o build | Duarte e Alex |
+| Rodrigo | Mecanismo de registo dos docentes para registar o endpoint | Docentes |
+| Quality gate | Métricas do primeiro baseline para definir o valor mínimo | Alex |
+
+---
+
+## Calendário e marcos de integração
+
+| Dia | Marco |
+|---|---|
+| **Sex 6** | VMs seguras e com Docker; esqueleto do repositório na `main`; download dos dados a correr |
+| **Sáb 7** | MLflow na VM1; runners a funcionar; dados e amostras versionados no DVC; cada bloco funciona isoladamente |
+| **Dom 8** | **Integração:** primeiro modelo treinado e promovido no MLflow; imagem com o modelo construída pelo CI |
+| **Seg 9** | Deploy na VM2 e endpoint registado até ao fim da tarde; à noite, slides e ensaio |
+| **Ter 10** | Checkpoint |
+
+---
+
+## Plano B
+
+- **Dados demasiado pesados para os 8 GiB da VM1:** treinar numa amostra grande e justificar a escolha.
+- **Mecanismo de registo indisponível:** documentar e demonstrar o endpoint com um pedido externo.
+- **Integração atrasada no domingo:** cortar features e experiências, nunca o pipeline.
+- **Sem tempo para o quality gate e a aprovação manual:** ficam para depois do checkpoint.
+
+---
+
+## Questões a decidir em equipa
+
+✅ decidido · 🔴 decidir hoje · 🟡 decidir até sábado · 🟢 pode esperar
+
+Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um pode ser questionado sobre qualquer uma.
+
+### Organização e repositório
+
+1. ✅ **Fluxo de branches:** `main` + uma branch por developer.
+2. ✅ **Regras de PR:** aprovação de todos (3 aprovações, já que o autor não aprova o próprio PR) e o CI tem de passar antes do merge.
+3. ✅ **Convenção de commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`).
+4. ✅ **Estrutura de pastas:** aprovada (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`).
+5. ✅ **Ambiente Python:** Python 3.12 com `uv` (`pyproject.toml` + `uv.lock`).
+5b. ✅ **Pre-commit:** sim, com um conjunto simples que não atrapalhe: bloquear ficheiros grandes, detetar chaves privadas, marcadores de conflito de merge, validar YAML e TOML, e Ruff (lint e formatação).
+6. 🔴 **Comunicação:** onde falamos, com que frequência fazemos ponto de situação (ex. 15 min por dia)?
+
+### Dados
+
+7. ✅ **Dados e DVC:** os dados ficam na VM1, que também é o remote do DVC. DVC já, com o básico (versionar os dados e a amostra de desenvolvimento).
+8. ✅ **Amostras:** duas, estratificadas por classe e mês e geradas por script com seed fixa. CI: 50 voos por mês (1.200), no repo. Desenvolvimento: 1% dos voos, em Parquet, fora do Git (revê-se se ficar lenta ou com poucos voos de alguma classe).
+9. 🟡 **Colunas proibidas (leakage):** validar em grupo a lista. Casos óbvios são tudo o que só se sabe depois da partida (atrasos reais, horas reais, tempos de taxi, causas de atraso). Casos duvidosos a discutir: matrícula do avião (`TAIL_NUM`)? Número do voo?
+10. ✅ **Split temporal:** treino 2022, validação jan-jun 2023, teste jul-dez 2023 (usado só uma vez). Modelo final retreinado com 2022 + 2023 antes do deploy.
+11. 🟡 **Categorias nunca vistas e valores em falta:** categoria "desconhecido", agrupar categorias raras, frequency encoding, imputação?
+
+### Modelo
+
+12. ✅ **Métricas:** macro-F1 como principal; registar também o F1 de cada classe e a matriz de confusão.
+13. ✅ **Modelo baseline:** LightGBM, mais um modelo de referência que prevê sempre a classe mais comum.
+14. ✅ **Desequilíbrio das classes:** pesos por classe.
+
+### MLflow
+
+15. ✅ **Armazenamento do MLflow:** PostgreSQL para a base de dados e disco da VM1 para os artefactos, com `docker-compose`.
+16. ✅ **Stages ou aliases:** aliases chamados `staging` e `production` (cumpre o enunciado com a forma atual do MLflow).
+17. ✅ **Critério de promoção:** `staging` automático se passar o quality gate (macro-F1 acima do mínimo e melhor que a referência); `production` se for pelo menos tão bom como o atual, passar os testes à API e tiver aprovação manual de uma pessoa. Falta fechar: o valor mínimo, depois do primeiro baseline.
+18. ✅ **Rastreabilidade:** commit do Git, versão dos dados do DVC, quem lançou (CI ou local) e datas do split.
+
+### API e deployment
+
+19. ✅ **Como o modelo chega à API:** o CI vai buscar ao MLflow o modelo promovido e mete-o dentro da imagem no build (a API não depende da VM1 para arrancar).
+20. ✅ **Formato do artefacto:** um único pipeline (pré-processamento + modelo); categorias nunca vistas tratadas dentro dele.
+20b. ✅ **Framework da API:** FastAPI.
+21. ✅ **Input inválido:** pedido mal formado é rejeitado todo, com erro a indicar o voo e o campo.
+22. ✅ **Campos extra e em falta:** campos a mais são ignorados; opcionais em falta e valores nunca vistos não dão erro. Falta fechar: a lista de campos obrigatórios, depois das features do Alex.
+23. ✅ **Onde ficam as imagens:** GitHub Container Registry.
+24. ✅ **Quando corre o treino no CI:** automático em merges na `main` que mexem no código de treino ou nos dados (`.dvc`), e manual.
+25. ✅ **Deploy em produção:** com aprovação manual de uma pessoa.
+25b. ✅ **Repositório:** privado e partilhado com os docentes, por causa do runner self-hosted.
+
+### Apresentação
+
+26. 🟢 **Quem apresenta o quê** e por que ordem?
+27. 🟢 **Demo:** ao vivo, com gravação ou capturas de ecrã como backup?
+
+---
+
+## Log de decisões
+
+| Data | Questão | Decisão | Motivo | Quem propôs |
+|---|---|---|---|---|
+| 6 Nov | Divisão do trabalho | A: Alex · B: Duarte · C: Tiago · D: Rodrigo | Um bloco independente por pessoa permite trabalhar em paralelo nos 4 dias até ao checkpoint; cada bloco corresponde a uma parte do enunciado. | Grupo |
+| 6 Nov | Branches | `main` + uma branch por developer | Cada um trabalha isolado sem partir a `main`, que fica sempre estável porque é dela que sai o deploy. | Grupo |
+| 6 Nov | Regras de PR | Aprovação de todos (3) e CI verde antes do merge | Todos revêem todo o código, o que prepara a defesa individual (cada um tem de perceber o projeto inteiro); o CI impede que código partido chegue à `main` e à produção. | Grupo |
+| 6 Nov | Estrutura de pastas | `src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/` | Separa código, testes, containers, configuração e exploração; fácil de navegar e de explicar. | Grupo |
+| 6 Nov | Ambiente Python | Python 3.12 + `uv` | Versão estável suportada por todas as dependências; o `uv.lock` fixa todas as versões (reprodutibilidade) e instala depressa no CI e no Docker. | Grupo |
+| 6 Nov | Pre-commit | Ficheiros grandes, chaves privadas, conflitos de merge, YAML/TOML, Ruff | Apanha antes do commit os erros mais prováveis no projeto (dados no Git, segredos, workflows partidos, estilo inconsistente); conjunto pequeno para não atrasar ninguém. | Grupo |
+| 6 Nov | Convenção de commits | Conventional Commits | Histórico legível e consistente; o enunciado avalia commits que reflitam o processo de desenvolvimento. | Grupo |
+| 6 Nov | DVC | Já, com o básico (dados e amostra de desenvolvimento) | Liga cada modelo à versão exata dos dados; começar cedo custa menos do que migrar depois; conta para o bónus. | Grupo |
+| 6 Nov | Onde ficam os dados | VM1 (também remote do DVC) | Separa dados e experiências (VM1) da produção (VM2), como no enunciado; o treino fica junto aos dados e ao MLflow e não compete com a API. | Grupo |
+| 6 Nov | Métricas | Macro-F1 principal + F1 por classe + matriz de confusão | Classes desequilibradas: o macro-F1 dá o mesmo peso às 3 e penaliza falsos alarmes; o F1 por classe e a matriz mostram onde o modelo falha. | Grupo |
+| 6 Nov | Amostras | CI: 50 voos/mês no repo · Dev: 1% em Parquet fora do Git · estratificadas, script com seed | Os runners do GitHub não chegam às VMs e têm pouca memória; o pre-commit limita o tamanho no repo; a estratificação evita enviesamento; o script com seed torna-as reprodutíveis. | Grupo |
+| 6 Nov | Split temporal | Treino 2022 · Validação jan-jun 2023 · Teste jul-dez 2023 · Final retreinado com tudo | A avaliação usa anos seguintes, por isso valida-se no "futuro"; um split aleatório daria resultados otimistas; 2022 cobre um ano inteiro de sazonalidade; o retreino final usa os dados mais recentes. | Grupo |
+| 6 Nov | Framework da API | FastAPI | Valida o input automaticamente e devolve erros claros, que é um requisito do enunciado. | Grupo |
+| 6 Nov | Modelo baseline | LightGBM + referência (classe mais comum) | Eficiente em recursos (pedido no enunciado), forte em dados tabulares e categorias; a referência mostra quanto o modelo ganha de facto. | Grupo |
+| 6 Nov | Desequilíbrio | Pesos por classe | As classes raras deixam de ser ignoradas sem duplicar nem apagar dados; coerente com o macro-F1. | Grupo |
+| 6 Nov | Artefacto | Pipeline único (pré-processamento + modelo) | Treino e API aplicam exatamente as mesmas transformações; categorias novas tratadas num só sítio. | Grupo |
+| 6 Nov | Modelo na API | CI mete o modelo promovido dentro da imagem | A API não depende da VM1 para arrancar durante as rondas de avaliação; cada imagem corresponde a uma versão rastreável do modelo. | Grupo |
+| 6 Nov | Input inválido | Pedido mal formado rejeitado todo; campos a mais ignorados; opcionais em falta e valores novos não falham | A resposta só tem uma lista de categorias, sem sítio para erros por voo; o avaliador manda colunas que podemos não usar; não falhar com valores novos é requisito do enunciado. | Grupo |
+| 6 Nov | Promoção no MLflow | Aliases `staging` e `production` | Cumpre a promoção entre fases pedida no enunciado com a forma atual do MLflow (os stages estão descontinuados); voltar atrás é só mudar o alias. | Rodrigo |
+| 6 Nov | Critério de promoção | Quality gate automático para `staging`; `production` com testes à API e aprovação manual | Modelos maus não passam de fase; a aprovação humana protege o endpoint durante as rondas de avaliação. | Rodrigo |
+| 6 Nov | Armazenamento do MLflow | PostgreSQL + disco da VM1, com `docker-compose` | O SQLite pode bloquear com escritas em simultâneo (4 pessoas + CI); o `docker-compose` torna a montagem reproduzível. | Rodrigo |
+| 6 Nov | Tags das runs | Commit, versão DVC, quem lançou, datas do split | Rastreabilidade completa de cada modelo até ao código e aos dados que o geraram. | Rodrigo |
+| 6 Nov | Registry das imagens | GitHub Container Registry | Gratuito, integrado com o GitHub Actions e com autenticação automática. | Rodrigo |
+| 6 Nov | Treino no CI | Merges na `main` que mexem no treino ou nos `.dvc`, e manual | O treino é pesado; só corre quando muda algo que afeta o modelo, e o botão manual cobre os casos especiais. | Rodrigo |
+| 6 Nov | Recursos das VMs | VM1 `rborges-mei`: 4 vCPUs, 8 GiB, 100 GiB · VM2 `rborges-mei-2`: 4 vCPUs, 4 GiB, 30 GiB | A VM1 fica com mais memória e disco porque faz o treino e guarda os dados, o PostgreSQL e os modelos; a VM2 só corre a API e a monitorização, e os builds correm na VM1. Ajusta-se se a monitorização mostrar falta de recursos. | Rodrigo |
+| 6 Nov | Repositório | Privado, partilhado com os docentes | Com o repo público, PRs de terceiros podiam correr código nas nossas VMs através do runner self-hosted. | Rodrigo |
+
+---
+
+## Pontos a lembrar ao grupo
+
+- As VMs expiram a 31 de janeiro de 2027. Confirmar se isso cobre as defesas; se não, pedir prolongamento a tempo.
+- Commits pequenos, frequentes e com mensagens claras. Isto conta para a nota.
+- Ninguém deve usar "o LLM sugeriu" como justificação. Cada decisão tem de ter razão própria.
+- Cada um explica a sua parte aos colegas assim que a termina, não só no ensaio.
+- No domingo à noite a fatia vertical tem de estar a correr. Se não estiver, corta-se âmbito, não pipeline.
