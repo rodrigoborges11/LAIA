@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 DelaySeverity = Literal["on_time", "moderate_delay", "severe_delay"]
 
@@ -46,7 +46,7 @@ class FlightRecord(BaseModel):
 
 
 class ClassifyRequest(BaseModel):
-    instances: list[FlightRecord]
+    instances: list[FlightRecord] = Field(min_length=1)
 
 
 class ClassifyResponse(BaseModel):

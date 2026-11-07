@@ -53,6 +53,13 @@ def test_classify_rejects_request_without_instances():
     assert response.status_code == 422
 
 
+def test_classify_rejects_empty_instances():
+    response = client.post("/classify", json={"instances": []})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "instances"]
+
+
 def test_classify_rejects_flight_missing_required_field():
     flight = {k: v for k, v in FLIGHT.items() if k != "ORIGIN"}
 
