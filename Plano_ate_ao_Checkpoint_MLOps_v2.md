@@ -163,8 +163,8 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
   - [X] `.pre-commit-config.yaml` com as verificações decididas
   - [X] README inicial com os passos para instalar o ambiente
   - [X] Workflow de testes (lint + pre-commit + pytest) em cada PR e em cada push às branches dos developers, nos runners do GitHub e rápido
-  - [ ] Primeiro commit na `main` e avisar o grupo para criarem as branches a partir dele
-  - [ ] **Só no fim**, proteger a `main`: merge só por PR, **3 aprovações** (todos menos o autor) e CI verde
+  - [X] Primeiro commit na `main` e avisar o grupo para criarem as branches a partir dele
+  - [X] **Só no fim**, proteger a `main`: merge só por PR, **3 aprovações** (todos menos o autor) e CI verde
 
 **Sábado 7**
 
