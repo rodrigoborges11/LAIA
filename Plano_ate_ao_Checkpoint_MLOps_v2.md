@@ -176,7 +176,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
 - [X] Guardar credenciais e URLs como GitHub Secrets
 - [X] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens
-- [ ] VM2: confirmar que a porta da API está acessível dentro da rede do DEI
+- [X] VM2: confirmar que a porta da API está acessível dentro da rede do DEI (porta 8000, ufw allow)
 
 **Domingo 8**
 
