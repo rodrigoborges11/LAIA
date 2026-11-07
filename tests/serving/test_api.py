@@ -1,0 +1,62 @@
+from fastapi.testclient import TestClient
+
+from serving.app import app
+
+client = TestClient(app)
+
+FLIGHT = {
+    "FL_DATE": "2025-05-15",
+    "OP_UNIQUE_CARRIER": "AA",
+    "ORIGIN": "JFK",
+    "DEST": "LAX",
+    "CRS_DEP_TIME": 830,
+}
+
+
+def test_health_returns_ok():
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_classify_returns_one_class_per_flight():
+    instances = [FLIGHT, {**FLIGHT, "ORIGIN": "SFO"}, {**FLIGHT, "DEST": "ORD"}]
+
+    response = client.post("/classify", json={"instances": instances})
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"] * 3}
+
+
+def test_classify_accepts_bts_date_format():
+    flight = {**FLIGHT, "FL_DATE": "1/1/2023 12:00:00 AM"}
+
+    response = client.post("/classify", json={"instances": [flight]})
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}
+
+
+def test_classify_ignores_extra_fields():
+    response = client.post(
+        "/classify", json={"instances": [{**FLIGHT, "ARR_DELAY": 42.0}]}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}
+
+
+def test_classify_rejects_request_without_instances():
+    response = client.post("/classify", json={})
+
+    assert response.status_code == 422
+
+
+def test_classify_rejects_flight_missing_required_field():
+    flight = {k: v for k, v in FLIGHT.items() if k != "ORIGIN"}
+
+    response = client.post("/classify", json={"instances": [FLIGHT, flight]})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "instances", 1, "ORIGIN"]
