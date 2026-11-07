@@ -1,6 +1,7 @@
 data/
 *.zip
 *.csv
+!tests/data/*.csv
 *.parquet
 *.pkl
 .venv/
