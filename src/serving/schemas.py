@@ -5,8 +5,9 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 DelaySeverity = Literal["on_time", "moderate_delay", "severe_delay"]
 
-# Date format of the official BTS download, e.g. "1/1/2023 12:00:00 AM"
-BTS_DATE_FORMAT = "%m/%d/%Y %I:%M:%S %p"
+# Date formats with slashes, month first as in the BTS download,
+# e.g. "1/1/2023 12:00:00 AM" or "05/15/2025"
+BTS_DATE_FORMATS = ("%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y")
 
 
 class FlightRecord(BaseModel):
@@ -36,11 +37,12 @@ class FlightRecord(BaseModel):
     def parse_bts_date(cls, value: object) -> object:
         """Accept the BTS download format besides ISO dates (2025-05-15)."""
         if isinstance(value, str) and "/" in value:
-            try:
-                return datetime.strptime(value, BTS_DATE_FORMAT).date()
-            except ValueError:
-                pass  # left for pydantic to reject as an invalid date
-        return value
+            for date_format in BTS_DATE_FORMATS:
+                try:
+                    return datetime.strptime(value, date_format).date()
+                except ValueError:
+                    continue
+        return value  # anything else is left for pydantic to validate
 
 
 class ClassifyRequest(BaseModel):
