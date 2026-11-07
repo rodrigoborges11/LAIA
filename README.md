@@ -34,9 +34,9 @@ A pasta `data/` está no `.gitignore` e não é versionada no Git (usar DVC).
 Preparar os dados (filtro, variável-alvo e amostras com seed fixa):
 
 ```bash
-PYTHONPATH=src uv run python scripts/prepare_data.py   # data/processed/flights.parquet
-PYTHONPATH=src uv run python scripts/make_samples.py   # tests/data/ci_sample.csv e data/processed/dev_sample.parquet
-PYTHONPATH=src uv run python scripts/eda.py            # opcional, resumo dos dados
+uv run python scripts/prepare_data.py   # data/processed/flights.parquet
+uv run python scripts/make_samples.py   # tests/data/ci_sample.csv e data/processed/dev_sample.parquet
+uv run python scripts/eda.py            # opcional, resumo dos dados
 ```
 
 Decisões de dados, leakage e features: [`docs/dados.md`](docs/dados.md).

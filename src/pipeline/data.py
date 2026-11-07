@@ -32,9 +32,10 @@ CATEGORICAL = [
 ]
 DTYPES = {
     **{c: "category" for c in CATEGORICAL},
-    "OP_CARRIER_FL_NUM": "int16",
-    "CRS_DEP_TIME": "int16",
-    "CRS_ARR_TIME": "int16",
+    # float32, not int16: a single missing value would make astype fail.
+    "OP_CARRIER_FL_NUM": "float32",
+    "CRS_DEP_TIME": "float32",
+    "CRS_ARR_TIME": "float32",
     "CRS_ELAPSED_TIME": "float32",
     "DISTANCE": "float32",
     "ARR_DELAY": "float32",
@@ -89,11 +90,14 @@ def ci_sample(
     df: pd.DataFrame, per_month: int = 50, min_per_class: int = 5, seed: int = 42
 ) -> pd.DataFrame:
     parts = []
-    for _, month in df.groupby(_months(df)):
-        share = month["target"].value_counts(normalize=True).reindex(CLASSES)
+    for period, month in df.groupby(_months(df)):
+        counts = month["target"].value_counts().reindex(CLASSES, fill_value=0)
         free = per_month - min_per_class * len(CLASSES)
-        n = (share * free).round().astype(int) + min_per_class
+        n = (counts / counts.sum() * free).round().astype(int) + min_per_class
         n[n.idxmax()] += per_month - n.sum()
+        short = n[counts < n]
+        if not short.empty:
+            raise ValueError(f"{period}: poucos voos para a amostra {short.to_dict()}")
         for cls, k in n.items():
             parts.append(month[month["target"] == cls].sample(k, random_state=seed))
     return pd.concat(parts, ignore_index=True)

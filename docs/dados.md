@@ -21,7 +21,7 @@ Os ficheiros mensais (`PREZIP`, 2022–2023) usam nomes diferentes da página de
 
 - Ficam só voos com `Cancelled == 0`, `Diverted == 0` e `ArrDelay` válido (enunciado, secção 2).
 - Alvo a partir de `ArrDelay` (atrasos negativos = chegou adiantado): `on_time` < 15, `moderate_delay` 15–59, `severe_delay` ≥ 60.
-- Tipos leves (`category`, `int16`, `float32`) por causa dos 8 GiB da VM1.
+- Tipos leves (`category`, `float32`) por causa dos 8 GiB da VM1. As colunas inteiras (horas previstas, número do voo) ficam em `float32` e não em `int16`, porque um único valor em falta faria a conversão falhar.
 
 ## Colunas proibidas (leakage) — para validar em grupo
 

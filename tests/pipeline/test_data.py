@@ -1,4 +1,5 @@
 import pandas as pd
+import pytest
 
 from pipeline.data import CLASSES, ci_sample, make_target, temporal_split
 from pipeline.features import CATEGORICAL, NUMERIC, add_features
@@ -30,6 +31,9 @@ def test_temporal_split_is_disjoint_and_ordered():
     assert train["FL_DATE"].max() < val["FL_DATE"].min()
     assert val["FL_DATE"].max() < test["FL_DATE"].min()
     assert train["FL_DATE"].dt.year.eq(2022).all()
+    assert val["FL_DATE"].min() == pd.Timestamp("2023-01-01")
+    assert val["FL_DATE"].max() == pd.Timestamp("2023-06-30")
+    assert test["FL_DATE"].min() == pd.Timestamp("2023-07-01")
 
 
 def test_ci_sample_50_per_month_all_classes():
@@ -37,6 +41,13 @@ def test_ci_sample_50_per_month_all_classes():
     per_month = s.groupby(s["FL_DATE"].dt.to_period("M"))
     assert per_month.size().eq(50).all()
     assert per_month["target"].nunique().eq(3).all()
+
+
+def test_ci_sample_fails_loudly_when_a_class_is_too_rare():
+    df = _fake()
+    df = df[~((df["FL_DATE"].dt.month == 3) & (df["target"] == "severe_delay"))]
+    with pytest.raises(ValueError, match="2022-03"):
+        ci_sample(df)
 
 
 def test_features_handle_missing_optional_fields():
