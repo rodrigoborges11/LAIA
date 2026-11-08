@@ -21,6 +21,7 @@ RUN useradd --create-home --uid 1000 app
 USER app
 
 ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app/src" \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8000

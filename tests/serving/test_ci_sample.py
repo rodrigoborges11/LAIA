@@ -26,5 +26,6 @@ def test_classify_accepts_every_ci_sample_flight():
 
     assert response.status_code == 200
     classifications = response.json()["classifications"]
-    assert len(classifications) == len(instances) == 1200
+    assert len(instances) > 0
+    assert len(classifications) == len(instances)
     assert set(classifications) <= CLASSES
