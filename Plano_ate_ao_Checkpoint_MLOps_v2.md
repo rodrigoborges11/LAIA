@@ -155,7 +155,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Instalar o Docker (e Docker Compose) nas duas, começando pela VM1 (desbloqueia o Duarte)
 - [X] Testar a rede: saída para `github.com` e `ghcr.io` nas duas, e ligação da VM2 à VM1 (se falhar, contactar o Helpdesk do DEI)
 - [X] Ver o mecanismo de registo do endpoint
-- [ ] Esqueleto do repositório, por esta ordem:
+- [X] Esqueleto do repositório, por esta ordem:
 
   - [X] Estrutura de pastas (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`)
   - [X] `pyproject.toml` com Python 3.12 e `uv`, e o `uv.lock` gerado
@@ -168,14 +168,15 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Sábado 7**
 
-- [ ] Acrescentar as chaves SSH dos outros 3 e, quando todos entrarem, desligar o login por password
-- [ ] Partilhar com o grupo os recursos e os IPs das VMs
-- [ ] VM1: ver com `lsblk` como estão os 100 GiB e criar a pasta dos dados (`/data`)
+- [X] Acrescentar as chaves SSH dos outros 3 e, quando todos entrarem, desligar o login por password
+- [X] Partilhar com o grupo os recursos e os IPs das VMs
+- [X] VM1: ver com `lsblk` como estão os 100 GiB e criar a pasta dos dados (`/data`)
+- [X] VM1: realocar disco — estender LVM de 28 GiB para 98 GiB (`growpart` + `pvresize` + `lvextend` + `resize2fs`)
 - [ ] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar
-- [ ] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
-- [ ] Guardar credenciais e URLs como GitHub Secrets
-- [ ] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens
-- [ ] VM2: confirmar que a porta da API está acessível dentro da rede do DEI
+- [X] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
+- [X] Guardar credenciais e URLs como GitHub Secrets
+- [X] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens
+- [X] VM2: confirmar que a porta da API está acessível dentro da rede do DEI (porta 8000, ufw allow)
 
 **Domingo 8**
 
