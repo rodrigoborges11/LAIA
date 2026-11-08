@@ -23,6 +23,10 @@ def log_training_run(
     split_info: dict | None = None,
 ) -> str:
     """Regista parâmetros, métricas, tags de auditoria e artefactos."""
+    if x_sample is None or y_sample is None:
+        raise ValueError("x_sample e y_sample são obrigatórios para a assinatura.")
+
+    signature = infer_signature(x_sample, y_sample)
     setup_mlflow()
 
     with mlflow.start_run() as run:
@@ -41,7 +45,6 @@ def log_training_run(
         if figure:
             mlflow.log_figure(figure, "confusion_matrix.png")
 
-        signature = infer_signature(x_sample, y_sample)
         fallback_name = os.getenv("MODEL_NAME", "flight-delay-classifier")
         model_name = os.getenv("MLFLOW_MODEL_NAME", fallback_name)
 

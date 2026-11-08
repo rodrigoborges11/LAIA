@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from common.metrics import CLASSES, compute_classification_metrics
 
@@ -9,7 +10,7 @@ CI_SAMPLE_PATH = Path("tests/data/ci_sample.csv")
 
 
 def test_metrics_evaluation():
-    """Valida cálculo de métricas com dados reais ou instruções de download."""
+    """Valida cálculo de métricas com dados reais ou fallback sintético."""
     if CI_SAMPLE_PATH.exists():
         print(f"\n[INFO] Ficheiro de dados reais detetado em: {CI_SAMPLE_PATH}")
         df = pd.read_csv(CI_SAMPLE_PATH)
@@ -32,8 +33,7 @@ def test_metrics_evaluation():
         print(f"[AVISO] Ficheiro {CI_SAMPLE_PATH} não encontrado!")
         print("[AVISO] Para gerar os dados de teste reais, corre os passos:")
         print("        1. uv run python scripts/download_data.py")
-        print("        2. PYTHONPATH=src uv run python scripts/prepare_data.py")
-        print("        3. PYTHONPATH=src uv run python scripts/make_samples.py")
+        print("        2. uv run python scripts/prepare_ci_sample.py")
         print("[AVISO] A prosseguir temporariamente com DADOS SINTÉTICOS.")
         print(f"{'!' * 65}\n")
 
@@ -61,3 +61,21 @@ def test_metrics_evaluation():
         assert 0.0 <= metrics[key] <= 1.0
 
     assert fig is not None
+
+
+def test_metrics_exact_values():
+    """Garante que previsões perfeitas geram F1 exatamente igual a 1.0."""
+    y = np.array(["on_time", "moderate_delay", "severe_delay"])
+    metrics, _ = compute_classification_metrics(y, y)
+    assert metrics["macro_f1"] == 1.0
+    assert metrics["f1_on_time"] == 1.0
+    assert metrics["f1_moderate_delay"] == 1.0
+    assert metrics["f1_severe_delay"] == 1.0
+
+
+def test_metrics_invalid_labels():
+    """Garante que labels fora do esquema provocam erro imediato."""
+    y_true = np.array(["on_time", "invalido"])
+    y_pred = np.array(["on_time", "on_time"])
+    with pytest.raises(ValueError, match="Labels desconhecidos"):
+        compute_classification_metrics(y_true, y_pred)

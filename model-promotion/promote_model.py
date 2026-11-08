@@ -1,6 +1,7 @@
 import argparse
 import os
 
+from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 
@@ -34,18 +35,27 @@ def promote_model(
             raise EnvironmentError(
                 "Falta definir a variável: FROM_ALIAS (ou --from-alias/version)"
             )
-        model_version_obj = client.get_model_version_by_alias(model_name, from_alias)
-        if not model_version_obj:
-            raise RuntimeError(f"No model tagged '{from_alias}' found for {model_name}")
-        target_version = model_version_obj.version
-        print(f"Found {model_name} version {target_version} under alias '{from_alias}'")
+        try:
+            model_version_obj = client.get_model_version_by_alias(
+                model_name, from_alias
+            )
+            target_version = model_version_obj.version
+            print(
+                f"Found {model_name} version {target_version} under alias "
+                f"'{from_alias}'"
+            )
+        except MlflowException as exc:
+            raise RuntimeError(
+                f"No model tagged with alias '{from_alias}' found for "
+                f"'{model_name}'. MLflow error: {exc}"
+            ) from exc
     else:
         target_version = str(version)
 
     client.set_registered_model_alias(
         name=model_name, alias=to_alias, version=target_version
     )
-    print(f"✅ Promoted {model_name} version {target_version} to '{to_alias}'")
+    print(f"Promoted {model_name} version {target_version} to '{to_alias}'")
 
 
 if __name__ == "__main__":

@@ -9,8 +9,20 @@ def compute_classification_metrics(
     y_true: list[str] | np.ndarray, y_pred: list[str] | np.ndarray
 ) -> tuple[dict[str, float], plt.Figure]:
     """Calcula macro-F1, F1 por classe e gera a matriz de confusão."""
-    macro_f1 = float(f1_score(y_true, y_pred, labels=CLASSES, average="macro"))
-    per_class_f1 = f1_score(y_true, y_pred, labels=CLASSES, average=None)
+    y_true_arr = np.asarray(y_true)
+    y_pred_arr = np.asarray(y_pred)
+
+    allowed = set(CLASSES)
+    unknown_true = set(y_true_arr) - allowed
+    unknown_pred = set(y_pred_arr) - allowed
+    if unknown_true or unknown_pred:
+        raise ValueError(
+            f"Labels desconhecidos detetados. Esperados: {CLASSES}. "
+            f"Em y_true: {unknown_true}, em y_pred: {unknown_pred}"
+        )
+
+    macro_f1 = float(f1_score(y_true_arr, y_pred_arr, labels=CLASSES, average="macro"))
+    per_class_f1 = f1_score(y_true_arr, y_pred_arr, labels=CLASSES, average=None)
 
     metrics = {
         "macro_f1": macro_f1,
@@ -19,7 +31,7 @@ def compute_classification_metrics(
         "f1_severe_delay": float(per_class_f1[2]),
     }
 
-    cm = confusion_matrix(y_true, y_pred, labels=CLASSES)
+    cm = confusion_matrix(y_true_arr, y_pred_arr, labels=CLASSES)
     fig, ax = plt.subplots(figsize=(6, 5))
     cax = ax.matshow(cm, cmap="Blues", alpha=0.8)
 
