@@ -4,6 +4,8 @@ import os
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
+DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
+
 
 def promote_model(
     from_alias: str | None = None,
@@ -11,20 +13,17 @@ def promote_model(
     model_name: str | None = None,
     version: int | None = None,
 ) -> None:
-    """Promove modelo no MLflow Registry via Aliases."""
+    """Promove modelo no MLflow Registry validando integridade de aliases."""
     from_alias = from_alias or os.getenv("FROM_ALIAS")
     to_alias = to_alias or os.getenv("TO_ALIAS")
-    fallback_name = os.getenv("MODEL_NAME", "flight-delay-classifier")
-    model_name = model_name or os.getenv("MLFLOW_MODEL_NAME", fallback_name)
-    mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "http://10.17.0.204:5000")
+    model_name = model_name or os.getenv("MLFLOW_MODEL_NAME", "flight-delay-classifier")
+    mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", DEFAULT_TRACKING_URI)
 
     if not to_alias:
-        raise EnvironmentError(
-            "Falta definir a variável de ambiente: TO_ALIAS (ou --to-alias)"
-        )
-    if not model_name:
-        raise EnvironmentError(
-            "Falta definir a variável de ambiente: MLFLOW_MODEL_NAME"
+        raise ValueError("Variável obrigatória em falta: TO_ALIAS")
+    if from_alias and from_alias == to_alias:
+        raise ValueError(
+            f"Origem e destino idênticos ('{from_alias}'). Promoção cancelada."
         )
 
     print(f"Connecting to MLflow at {mlflow_uri}")
@@ -32,9 +31,7 @@ def promote_model(
 
     if version is None:
         if not from_alias:
-            raise EnvironmentError(
-                "Falta definir a variável: FROM_ALIAS (ou --from-alias/version)"
-            )
+            raise ValueError("Obrigatório fornecer from_alias ou version.")
         try:
             model_version_obj = client.get_model_version_by_alias(
                 model_name, from_alias
@@ -45,10 +42,11 @@ def promote_model(
                 f"'{from_alias}'"
             )
         except MlflowException as exc:
-            raise RuntimeError(
-                f"No model tagged with alias '{from_alias}' found for "
-                f"'{model_name}'. MLflow error: {exc}"
-            ) from exc
+            if getattr(exc, "error_code", None) == "RESOURCE_DOES_NOT_EXIST":
+                raise RuntimeError(
+                    f"Alias '{from_alias}' não existe para o modelo '{model_name}'."
+                ) from exc
+            raise RuntimeError(f"Erro ao contactar o MLflow: {exc}") from exc
     else:
         target_version = str(version)
 

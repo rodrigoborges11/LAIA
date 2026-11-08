@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-mlflow}
       POSTGRES_USER: ${POSTGRES_USER:-mlflow_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mlflow_secret_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -16,7 +16,9 @@ services:
       retries: 5
 
   mlflow:
-    image: ghcr.io/mlflow/mlflow:v2.19.0
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: mlflow-server
     restart: unless-stopped
     depends_on:
@@ -25,17 +27,15 @@ services:
     ports:
       - "5000:5000"
     environment:
-      - MLFLOW_BACKEND_STORE_URI=postgresql://${POSTGRES_USER:-mlflow_user}:${POSTGRES_PASSWORD:-mlflow_secret_pass}@postgres:5432/${POSTGRES_DB:-mlflow}
-      - MLFLOW_DEFAULT_ARTIFACT_ROOT=/mlflow/artifacts
+      - MLFLOW_BACKEND_STORE_URI=postgresql://${POSTGRES_USER:-mlflow_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mlflow}
     volumes:
       - mlflow_artifacts:/mlflow/artifacts
     command: >
-      bash -c "pip install --no-cache-dir psycopg2-binary &&
       mlflow server
-      --backend-store-uri postgresql://${POSTGRES_USER:-mlflow_user}:${POSTGRES_PASSWORD:-mlflow_secret_pass}@postgres:5432/${POSTGRES_DB:-mlflow}
-      --default-artifact-root /mlflow/artifacts
       --host 0.0.0.0
-      --port 5000"
+      --port 5000
+      --serve-artifacts
+      --artifacts-destination /mlflow/artifacts
 
 volumes:
   postgres_data:
