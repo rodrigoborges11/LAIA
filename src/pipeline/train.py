@@ -31,8 +31,13 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 
 def git_sha() -> str | None:
-    out = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
-    return out.stdout.strip() or None
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+        )
+        return out.stdout.strip() or None
+    except OSError:  # no git in the image (Docker)
+        return None
 
 
 def api_like(x: pd.DataFrame) -> pd.DataFrame:
