@@ -14,7 +14,9 @@ client = TestClient(app)
 
 def load_instances() -> list[dict]:
     # ARR_DELAY and target are only known after the flight, so they are never sent
-    flights = pd.read_csv(CI_SAMPLE).drop(columns=["ARR_DELAY", "target"])
+    flights = pd.read_csv(CI_SAMPLE).drop(
+        columns=["ARR_DELAY", "target"], errors="ignore"
+    )
     # to_json turns NaN into null, as in a real JSON request
     return json.loads(flights.to_json(orient="records"))
 
