@@ -1,3 +1,3 @@
-FROM ghcr.io/mlflow/mlflow:v2.19.0
+FROM ghcr.io/mlflow/mlflow:v3.18.0
 
-RUN pip install --no-cache-dir psycopg2-binary
+RUN pip install --no-cache-dir "psycopg[binary]"
