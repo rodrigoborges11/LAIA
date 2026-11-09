@@ -1,6 +1,6 @@
 # Plano até ao Checkpoint – MLOps Atrasos de Voos (v2)
 
-Nov 3, 2026 · @alexandre · revisto a 6 Nov 2026
+Nov 3, 2026 · @alexandre · revisto a 8 Nov 2026
 
 **Checkpoint: terça, 10 de novembro.** Entregáveis: modelo baseline, versionamento de código e experiências (Git + MLflow), CI/CD, treino e serving em containers, registo do endpoint.
 
@@ -15,7 +15,7 @@ Nov 3, 2026 · @alexandre · revisto a 6 Nov 2026
 - [X] Criar um repositório novo no GitHub (privado) e dar acesso aos 4 · **Rodrigo**
 - [X] Pedir IP estático para as duas VMs · **Rodrigo**
 - [X] Verificar se o mecanismo de registo do endpoint já existe e que requisitos impõe (porta, URL, health check) · **Rodrigo**
-- [ ] Fechar as interfaces entre blocos (secção seguinte) · **Todos**
+- [X] Fechar as interfaces entre blocos (secção seguinte) · **Todos**
 
 ---
 
@@ -36,12 +36,12 @@ Para consulta, mostra por exemplo:
 
 Estas decisões permitem que os quatro trabalhem em paralelo sem se bloquearem.
 
-- [ ] **Contrato de input:** lista das colunas BTS que a API aceita e usa (nomes originais, tipos, obrigatórias ou opcionais)
+- [X] **Contrato de input:** lista das colunas BTS que a API aceita e usa (nomes originais, tipos, obrigatórias ou opcionais)
 - [ ] **Pré-processamento partilhado:** um único módulo Python importado pelo treino e pela API
 - [X] **Formato do artefacto:** um único pipeline (pré-processamento + modelo) registado no MLflow
-- [ ] **Nome do modelo no registry** (a promoção usa os aliases `staging` e `production`) · proposta do **Duarte**
-- [ ] **Mapeamento das classes:** `on_time`, `moderate_delay`, `severe_delay`
-- [ ] **Variáveis de ambiente comuns:** ex. `MLFLOW_TRACKING_URI`, `MODEL_NAME`, `MODEL_ALIAS` · proposta do **Duarte**
+- [X] **Nome do modelo no registry** (a promoção usa os aliases `staging` e `production`) · proposta do **Duarte**
+- [X] **Mapeamento das classes:** `on_time`, `moderate_delay`, `severe_delay`
+- [X] **Variáveis de ambiente comuns:** `MLFLOW_TRACKING_URI`, `MLFLOW_MODEL_NAME`, `FROM_ALIAS`, `TO_ALIAS` · proposta do **Duarte**
 
 ---
 
@@ -96,22 +96,22 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Sexta 6**
 
-- [ ] Montar o MLflow em local com `docker-compose`: PostgreSQL para a base de dados e disco local para os artefactos
-- [ ] Propor o nome do modelo no registry e os nomes das variáveis de ambiente comuns
+- [X] Montar o MLflow em local com `docker-compose`: PostgreSQL para a base de dados e disco local para os artefactos
+- [X] Propor o nome do modelo no registry e os nomes das variáveis de ambiente comuns
 
 **Sábado 7**
 
-- [ ] Passar o MLflow (PostgreSQL + artefactos) para a VM1, assim que o Rodrigo instalar lá o Docker
-- [ ] Helper de logging partilhado: parâmetros, métricas, artefactos e tags (commit do Git, versão dos dados do DVC, quem lançou, datas do split)
-- [ ] Funções de métricas para o treino do Alex: macro-F1 (principal), F1 por classe e matriz de confusão como artefacto
-- [ ] Convenções de nomes de experiências e runs
-- [ ] Script de promoção com os aliases `staging` e `production` (incluindo voltar atrás)
+- [X] Passar o MLflow (PostgreSQL + artefactos) para a VM1, assim que o Rodrigo instalar lá o Docker
+- [X] Helper de logging partilhado: parâmetros, métricas, artefactos e tags (commit do Git, versão dos dados do DVC, quem lançou, datas do split)
+- [X] Funções de métricas para o treino do Alex: macro-F1 (principal), F1 por classe e matriz de confusão como artefacto
+- [X] Convenções de nomes de experiências e runs
+- [X] Script de promoção com os aliases `staging` e `production` (incluindo voltar atrás)
 
 **Domingo 8**
 
 - [ ] Registar e promover o primeiro baseline (`staging` → `production`)
 - [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
-- [ ] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
+- [X] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
 
 **Segunda 9**
 
@@ -156,7 +156,6 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Testar a rede: saída para `github.com` e `ghcr.io` nas duas, e ligação da VM2 à VM1 (se falhar, contactar o Helpdesk do DEI)
 - [X] Ver o mecanismo de registo do endpoint
 - [X] Esqueleto do repositório, por esta ordem:
-
   - [X] Estrutura de pastas (`src/`, `tests/`, `docker/`, `configs/`, `notebooks/`, `.github/workflows/`)
   - [X] `pyproject.toml` com Python 3.12 e `uv`, e o `uv.lock` gerado
   - [X] `.gitignore` com os dados, os modelos (`*.pkl`) e as pastas do MLflow (`mlruns/`)
@@ -327,6 +326,9 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 | 6 Nov | Repositório                     | Privado, partilhado com os docentes                                                                                                                                                                                                                                | Com o repo público, PRs de terceiros podiam correr código nas nossas VMs através do runner self-hosted.                                                                                                                             | Rodrigo      |
 | 7 Nov | Nomes das colunas                | Os CSV mensais (`FlightDate`, `Reporting_Airline`…) são renomeados ao carregar para os nomes da página de seleção de campos da BTS (`FL_DATE`, `OP_UNIQUE_CARRIER`…)                                                                                         | É o formato que a avaliação envia (exemplo `FL_DATE` do enunciado) e o que a API do Tiago já usa; treino e API ficam com os mesmos nomes, sem traduções em cada pedido.                                                    | Alex         |
 | 7 Nov | Tipo errado em campo opcional    | Dá 422 com o voo e o campo, como nos campos obrigatórios (ex.: `"DISTANCE": "abc"`)                                                                                                                                                                       | Se um campo vem corrompido, o resto do registo também deixa de ser fiável; campos opcionais em falta e valores nunca vistos continuam a não dar erro.                                                                        | Rodrigo      |
+| 8 Nov | Proxy de Artefactos MLflow       | Utilização de `--serve-artifacts` com `--artifacts-destination /mlflow/artifacts`                                                                                                                                                                                 | Evita que clientes remotos (runners CI / developers) tentem escrever artefactos no filesystem local; o servidor MLflow atua como proxy HTTP.                                                                                        | Duarte       |
+| 8 Nov | Imagem Docker MLflow             | Criação de `docker/mlflow/Dockerfile` com `psycopg2-binary` pré-instalado em vez de `pip install` no arranque                                                                                                                                                      | Garante builds reproduzíveis e elimina a dependência de acesso à rede pública a cada reinício do contentor.                                                                                                                          | Duarte       |
+| 8 Nov | Convenções e Nomes MLflow        | Fixar variáveis nativas `MLFLOW_BACKEND_STORE_URI` e nome padrão de modelo `flight-delay-classifier`                                                                                                                                                                | Segue o padrão canónico do MLflow e remove segredos em texto claro dos argumentos de linha de comando.                                                                                                                               | Duarte       |
 
 ---
 
