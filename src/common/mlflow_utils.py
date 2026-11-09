@@ -32,13 +32,14 @@ def _log_model_with_fallback(
     skops_trusted_types: list[str] | None = None,
 ) -> None:
     """Regista o modelo com fallback para o logger nativo do LightGBM."""
+    trusted_types = skops_trusted_types or _lightgbm_trusted_types()
     try:
         mlflow.sklearn.log_model(
             sk_model=model,
             artifact_path=artifact_path,
             registered_model_name=registered_model_name,
             signature=signature,
-            skops_trusted_types=skops_trusted_types or _lightgbm_trusted_types(),
+            skops_trusted_types=trusted_types,
         )
         return
     except Exception as exc:

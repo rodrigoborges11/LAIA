@@ -131,6 +131,31 @@ def test_log_training_run_falls_back_to_lightgbm_logger(monkeypatch):
     assert captured["fallback"] == "flight-delay-classifier"
 
 
+def test_list_model_aliases_returns_entries_for_registry(monkeypatch):
+    class DummyClient:
+        def search_model_versions(self, filter_string):
+            return [
+                SimpleNamespace(version="1", aliases=["staging"]),
+                SimpleNamespace(version="2", aliases=["production"]),
+            ]
+
+    monkeypatch.setattr(
+        promote_model_module,
+        "MlflowClient",
+        lambda tracking_uri=None: DummyClient(),
+    )
+
+    entries = promote_model_module.list_model_aliases(
+        model_name="flight-delay-classifier",
+        tracking_uri="http://mlflow.local",
+    )
+
+    assert entries == [
+        {"version": "1", "aliases": ["staging"]},
+        {"version": "2", "aliases": ["production"]},
+    ]
+
+
 def test_promote_model_raises_specific_error_for_missing_alias(monkeypatch):
     class DummyClient:
         def get_model_version_by_alias(self, model_name, alias):

@@ -53,9 +53,34 @@ Copiar `.env.example` para `.env` e preencher:
 
 ```
 MLFLOW_TRACKING_URI=http://10.17.0.204:5000
-MODEL_NAME=flight-delay-classifier
-MODEL_ALIAS=production
+MLFLOW_EXPERIMENT_NAME=flight-delay-severity
+MLFLOW_MODEL_NAME=flight-delay-classifier
+FROM_ALIAS=staging
+TO_ALIAS=production
 ```
+
+## Operações MLflow (checkpoint)
+
+Reiniciar o servidor MLflow com a configuração da `main` (proxy de artefactos, sem `--default-artifact-root` local):
+
+```bash
+docker compose -f docker/mlflow/docker-compose.yml down
+docker compose -f docker/mlflow/docker-compose.yml build --no-cache mlflow
+docker compose -f docker/mlflow/docker-compose.yml up -d
+docker compose -f docker/mlflow/docker-compose.yml logs -f mlflow
+```
+
+Renomear ou apagar a experiência antiga e recriá-la com `artifact_location` atribuído pelo servidor:
+
+```bash
+# opção A: renomear experiência antiga para preservar histórico
+uv run python scripts/reset_mlflow_experiment.py --name flight-delay-severity --rename --recreate
+
+# opção B: apagar experiência antiga
+uv run python scripts/reset_mlflow_experiment.py --name flight-delay-severity --delete --recreate
+```
+
+Ao terminar, confirma no output do script que `artifact_location` deixou de apontar para caminho local antigo.
 
 ## Arquitetura
 
