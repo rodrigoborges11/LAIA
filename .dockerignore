@@ -1,0 +1,17 @@
+# Keep the build context small: only pyproject.toml, uv.lock and src/ are needed
+.git/
+.github/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+mlruns/
+mlartifacts/
+notebooks/
+docs/
+tests/
+*.md
+.env
+.DS_Store

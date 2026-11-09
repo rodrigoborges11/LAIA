@@ -122,17 +122,17 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Sexta 6**
 
-- [ ] Esqueleto da API em FastAPI com `POST /classify` a usar um modelo falso (devolve sempre `on_time`)
-- [ ] Endpoint `GET /health`
-- [ ] Schema de input com `instances` e os nomes originais das colunas BTS
+- [X] Esqueleto da API em FastAPI com `POST /classify` a usar um modelo falso (devolve sempre `on_time`)
+- [X] Endpoint `GET /health`
+- [X] Schema de input com `instances` e os nomes originais das colunas BTS
 
 **Sábado 7**
 
-- [ ] Validação de input: pedido mal formado (não é JSON, sem `instances`, lista vazia, tipo errado num campo obrigatório) é rejeitado todo, com erro a indicar o voo e o campo
-- [ ] Ignorar campos a mais; campos opcionais em falta e valores nunca vistos não dão erro
-- [ ] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
-- [ ] Testes unitários da API, usando a amostra do CI
-- [ ] Dockerfile de serving
+- [X] Validação de input: pedido mal formado (não é JSON, sem `instances`, lista vazia, tipo errado num campo obrigatório) é rejeitado todo, com erro a indicar o voo e o campo
+- [X] Ignorar campos a mais; campos opcionais em falta e valores nunca vistos não dão erro
+- [X] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
+- [X] Testes unitários da API, usando a amostra do CI
+- [X] Dockerfile de serving
 - [ ] Dockerfile de treino (o workflow de treino do Rodrigo precisa dele no domingo)
 
 **Domingo 8**
@@ -326,6 +326,7 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 | 6 Nov | Mecanismo de registo do endpoint | Não está definido no enunciado — será disponibilizado pelos docentes. VMs não são acessíveis de fora da rede do DEI, por isso o servidor de avaliação está dentro dessa rede. Sem requisito de porta específica nem formato de health check explícito. | O enunciado diz apenas "a registration mechanism will be provided". Verificado em 6 Nov.                                                                                                                                               | Rodrigo      |
 | 6 Nov | Repositório                     | Privado, partilhado com os docentes                                                                                                                                                                                                                                | Com o repo público, PRs de terceiros podiam correr código nas nossas VMs através do runner self-hosted.                                                                                                                             | Rodrigo      |
 | 7 Nov | Nomes das colunas                | Os CSV mensais (`FlightDate`, `Reporting_Airline`…) são renomeados ao carregar para os nomes da página de seleção de campos da BTS (`FL_DATE`, `OP_UNIQUE_CARRIER`…)                                                                                         | É o formato que a avaliação envia (exemplo `FL_DATE` do enunciado) e o que a API do Tiago já usa; treino e API ficam com os mesmos nomes, sem traduções em cada pedido.                                                    | Alex         |
+| 7 Nov | Tipo errado em campo opcional    | Dá 422 com o voo e o campo, como nos campos obrigatórios (ex.: `"DISTANCE": "abc"`)                                                                                                                                                                       | Se um campo vem corrompido, o resto do registo também deixa de ser fiável; campos opcionais em falta e valores nunca vistos continuam a não dar erro.                                                                        | Rodrigo      |
 
 ---
 
