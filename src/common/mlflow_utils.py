@@ -63,11 +63,8 @@ def log_training_run(
             artifact_path="model",
             registered_model_name=reg_name,
             signature=signature,
-            skops_trusted_types=[
-                "lightgbm.sklearn.LGBMClassifier",
-                "lightgbm.basic.Booster",
-                "collections.OrderedDict",
-            ],
+            # Exact type names only: skops does not accept wildcards.
+            skops_trusted_types=skops_trusted_types,
         )
 
         return run.info.run_id
