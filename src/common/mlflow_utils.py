@@ -2,6 +2,7 @@ import os
 
 import matplotlib.pyplot as plt
 import mlflow
+import mlflow.sklearn  # mlflow.sklearn is lazy; import the real module
 from mlflow.models import infer_signature
 
 DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
@@ -57,7 +58,7 @@ def _log_model_with_fallback(
 
         try:
             lightgbm_logger.log_model(
-                model,
+                lgb_model=model,
                 artifact_path=artifact_path,
                 registered_model_name=registered_model_name,
                 signature=signature,

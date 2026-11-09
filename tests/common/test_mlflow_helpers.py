@@ -7,6 +7,7 @@ import mlflow
 import numpy as np
 import pytest
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 
 from common.mlflow_utils import log_training_run
 
@@ -159,9 +160,7 @@ def test_list_model_aliases_returns_entries_for_registry(monkeypatch):
 def test_promote_model_raises_specific_error_for_missing_alias(monkeypatch):
     class DummyClient:
         def get_model_version_by_alias(self, model_name, alias):
-            raise MlflowException(
-                "No model found", error_code="RESOURCE_DOES_NOT_EXIST"
-            )
+            raise MlflowException("No model found", error_code=RESOURCE_DOES_NOT_EXIST)
 
     monkeypatch.setattr(
         promote_model_module,
