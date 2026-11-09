@@ -130,7 +130,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 - [X] Validação de input: pedido mal formado (não é JSON, sem `instances`, lista vazia, tipo errado num campo obrigatório) é rejeitado todo, com erro a indicar o voo e o campo
 - [X] Ignorar campos a mais; campos opcionais em falta e valores nunca vistos não dão erro
-- [ ] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
+- [X] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
 - [X] Testes unitários da API, usando a amostra do CI
 - [X] Dockerfile de serving
 - [ ] Dockerfile de treino (o workflow de treino do Rodrigo precisa dele no domingo)
