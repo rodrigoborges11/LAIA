@@ -89,7 +89,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Segunda 9**
 
-- [ ] Documentar as decisões de dados e features (servem para o relatório final)
+- [X] Documentar as decisões de dados e features (servem para o relatório final) · `docs/dados.md`, com justificação e importância de cada feature
 - [ ] Preparar a explicação da sua parte para a apresentação
 
 ### B · Duarte – MLflow, Model Registry e métricas
