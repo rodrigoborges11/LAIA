@@ -25,6 +25,7 @@ def log_training_run(
     dvc_data_version: str | None = None,
     split_info: dict | None = None,
     register_model: bool = True,
+    skops_trusted_types: list[str] | None = None,
 ) -> str:
     """Regista hiperparâmetros, métricas e artefactos com rastreabilidade."""
     if x_sample is None or y_sample is None:
@@ -62,11 +63,8 @@ def log_training_run(
             artifact_path="model",
             registered_model_name=reg_name,
             signature=signature,
-            skops_trusted_types=[
-                "lightgbm.sklearn.LGBMClassifier",
-                "lightgbm.basic.Booster",
-                "collections.OrderedDict",
-            ],
+            # Exact type names only: skops does not accept wildcards.
+            skops_trusted_types=skops_trusted_types,
         )
 
         return run.info.run_id
