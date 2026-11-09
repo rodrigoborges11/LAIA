@@ -83,9 +83,9 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Domingo 8**
 
-- [ ] De manhã: treinar o baseline como um único pipeline (pré-processamento + LightGBM com pesos por classe), que trata categorias nunca vistas e valores em falta, e entregar o artefacto ao Duarte e ao Tiago
-- [ ] Treinar também o modelo de referência que prevê sempre a classe mais comum
-- [ ] Correr algumas experiências comparáveis (2 a 3 configurações)
+- [X] De manhã: treinar o baseline como um único pipeline (pré-processamento + LightGBM com pesos por classe), que trata categorias nunca vistas e valores em falta, e entregar o artefacto ao Duarte e ao Tiago · treinado (macro-F1 0,380 na validação); falta repetir no MLflow da VM1 para entregar o artefacto
+- [X] Treinar também o modelo de referência que prevê sempre a classe mais comum · macro-F1 0,292
+- [X] Correr algumas experiências comparáveis (2 a 3 configurações) · amostra de 1 % vs. dados todos, 31 folhas × 300 árvores vs. 63 × 500; resultados em `docs/dados.md`
 
 **Segunda 9**
 

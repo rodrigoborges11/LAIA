@@ -71,3 +71,30 @@ Saída de `scripts/eda.py` sobre os dados filtrados (2022–2023):
 
 - **CI:** 1200 voos (50 por mês, com pelo menos 5 de cada classe por mês): 783 / 237 / 180. As classes raras estão sobrerrepresentadas de propósito, para os testes terem sempre exemplos das três.
 - **Desenvolvimento:** 132 758 voos (1 %), com as mesmas proporções do total (79,2 / 13,9 / 6,9 %).
+
+## Modelo (`src/pipeline/model.py`, `src/pipeline/train.py`)
+
+Um único pipeline scikit-learn, que é o artefacto registado no MLflow e carregado pela API: `FunctionTransformer(add_features)` seguido do classificador. Recebe as colunas originais da BTS e devolve a classe.
+
+- **LightGBM** com `class_weight="balanced"`: dá peso às classes raras sem duplicar nem apagar dados, de forma coerente com o macro-F1. É rápido em CPU e trata categóricas e valores em falta de forma nativa.
+- **Categorias nunca vistas:** as categóricas entram como `category`. Na previsão, o LightGBM converte-as para as categorias do treino, e uma companhia ou aeroporto desconhecido passa a valor em falta, sem dar erro. Há um teste em `tests/pipeline/test_baseline.py`.
+- **Referência:** `DummyClassifier(strategy="most_frequent")` no mesmo pipeline, para medir quanto o modelo ganha de facto.
+- **Serialização:** o MLflow guarda o modelo em skops, que só carrega tipos autorizados com nomes exatos. A lista está em `SKOPS_TRUSTED_TYPES`, ao lado do pipeline.
+- **Avaliação:** treino em 2022, métricas na validação (jan–jun 2023). O teste (jul–dez 2023) não é usado para escolher modelos.
+
+## Resultados (validação jan–jun 2023)
+
+Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
+
+| Run | Dados de treino | macro-F1 | F1 on_time | F1 moderate | F1 severe | Treino |
+|---|---|---|---|---|---|---|
+| Referência (classe mais comum) | 6,5 M | 0,2917 | 0,875 | 0,000 | 0,000 | 3 s |
+| LightGBM 31 folhas · 300 árvores | 65 mil (1 %) | 0,3648 | 0,692 | 0,245 | 0,157 | 4 s |
+| **LightGBM 31 folhas · 300 árvores** | 6,5 M | **0,3802** | 0,693 | 0,255 | 0,193 | 40 s |
+| LightGBM 63 folhas · 500 árvores | 6,5 M | 0,3825 | 0,698 | 0,260 | 0,190 | 78 s |
+
+- **O baseline ganha +0,09 de macro-F1 à referência.** As classes de atraso passam de F1 0 para 0,19–0,26. O F1 de `on_time` desce (0,875 → 0,69) por causa dos pesos por classe: é a troca que o macro-F1 premeia.
+- **Mais dados ajudam:** de 1 % para os dados todos, +0,015.
+- **Mais capacidade quase não ajuda:** o modelo maior ganha +0,002 com o dobro do tempo de treino, e o F1 de `severe` desce ligeiramente. O limite está na informação disponível antes da partida (sem meteorologia nem atrasos em cadeia), não no modelo.
+- **Candidato à promoção:** 31 folhas · 300 árvores. O desempenho é praticamente igual, com metade do custo, e o enunciado pede abordagens eficientes.
+- **Próximas melhorias** (depois do checkpoint): features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora), feriados, e comparar com e sem pesos por classe.
