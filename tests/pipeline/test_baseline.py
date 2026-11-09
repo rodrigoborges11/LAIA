@@ -1,0 +1,43 @@
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import skops.io
+
+from pipeline.data import CLASSES
+from pipeline.features import INPUT_COLUMNS
+from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
+
+CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
+
+
+def _fit(model, **params):
+    df = pd.read_csv(CI_SAMPLE)
+    pipe = build_pipeline(model, **params)
+    return pipe.fit(df[INPUT_COLUMNS], df["target"]), df
+
+
+def test_lightgbm_handles_unseen_categories_and_missing_fields():
+    pipe, df = _fit("lightgbm", n_estimators=20)
+    new = df[INPUT_COLUMNS].head(3).copy()
+    new.loc[0, ["OP_UNIQUE_CARRIER", "ORIGIN", "DEST"]] = ["ZZ", "XXX", "YYY"]
+    new.loc[1, ["CRS_DEP_TIME", "DISTANCE", "CRS_ELAPSED_TIME"]] = None
+    new.loc[2, "FL_DATE"] = "2025-05-15"
+    pred = pipe.predict(new)
+    assert len(pred) == 3
+    assert set(pred) <= set(CLASSES)
+
+
+@pytest.mark.parametrize("model", ["lightgbm", "dummy"])
+def test_pipeline_loads_back_from_skops_with_trusted_types(model, tmp_path):
+    pipe, df = _fit(model, **({"n_estimators": 20} if model == "lightgbm" else {}))
+    x = df[INPUT_COLUMNS].head(50)
+    path = tmp_path / "model.skops"
+    skops.io.dump(pipe, path)
+    restored = skops.io.load(path, trusted=SKOPS_TRUSTED_TYPES)
+    assert list(restored.predict(x)) == list(pipe.predict(x))
+
+
+def test_dummy_predicts_most_frequent_class():
+    pipe, df = _fit("dummy")
+    assert set(pipe.predict(df[INPUT_COLUMNS])) == {"on_time"}
