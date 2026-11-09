@@ -50,10 +50,16 @@ def promote_model(
     else:
         target_version = str(version)
 
-    client.set_registered_model_alias(
-        name=model_name, alias=to_alias, version=target_version
-    )
-    print(f"Promoted {model_name} version {target_version} to '{to_alias}'")
+    try:
+        client.set_registered_model_alias(
+            name=model_name, alias=to_alias, version=target_version
+        )
+        print(f"Promoted {model_name} version {target_version} to '{to_alias}'")
+    except MlflowException as exc:
+        raise RuntimeError(
+            f"Falha ao atribuir o alias '{to_alias}' à versão {target_version} "
+            f"do modelo '{model_name}': {exc}"
+        ) from exc
 
 
 if __name__ == "__main__":

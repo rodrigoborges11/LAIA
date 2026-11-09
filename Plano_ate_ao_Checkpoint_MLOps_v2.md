@@ -70,16 +70,16 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Sábado 7**
 
-- [ ] Carregar e filtrar voos cancelados, desviados e sem atraso de chegada válido, com tipos leves (categorias, `float32`), porque a VM1 só tem 8 GiB
-- [ ] Criar a variável-alvo (`on_time` < 15 min, `moderate_delay` 15-59 min, `severe_delay` ≥ 60 min)
-- [ ] De manhã: lista das colunas que causam leakage, para o grupo validar (o Tiago precisa dela para a API)
-- [ ] EDA rápida: confirmar o número de voos, o tamanho por linha e a percentagem de cada classe; valores em falta e cardinalidade das categóricas
-- [ ] Script com seed fixa que gera as duas amostras a partir dos dados filtrados, estratificadas por classe e mês:
-  - [ ] CI: 50 voos por mês (1.200 no total), com pelo menos alguns voos de cada classe, em `tests/data/` (o Tiago e o Rodrigo precisam dela para os testes)
-  - [ ] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC
-- [ ] Feature engineering mínima (data, hora prevista, companhia, origem, destino, distância)
-- [ ] Implementar o split temporal: treino 2022, validação jan-jun 2023, teste jul-dez 2023 (o teste só se usa uma vez no fim; o modelo final é retreinado com 2022 + 2023)
-- [ ] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte
+- [X] Carregar e filtrar voos cancelados, desviados e sem atraso de chegada válido, com tipos leves (categorias, `float32`), porque a VM1 só tem 8 GiB
+- [X] Criar a variável-alvo (`on_time` < 15 min, `moderate_delay` 15-59 min, `severe_delay` ≥ 60 min)
+- [X] De manhã: lista das colunas que causam leakage, para o grupo validar (o Tiago precisa dela para a API) · em `docs/dados.md`, falta a validação do grupo
+- [X] EDA rápida: confirmar o número de voos, o tamanho por linha e a percentagem de cada classe; valores em falta e cardinalidade das categóricas
+- [X] Script com seed fixa que gera as duas amostras a partir dos dados filtrados, estratificadas por classe e mês:
+  - [X] CI: 50 voos por mês (1.200 no total), com pelo menos alguns voos de cada classe, em `tests/data/` (o Tiago e o Rodrigo precisam dela para os testes)
+  - [X] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC · gerada, falta passar ao Rodrigo
+- [X] Feature engineering mínima (data, hora prevista, companhia, origem, destino, distância)
+- [X] Implementar o split temporal: treino 2022, validação jan-jun 2023, teste jul-dez 2023 (o teste só se usa uma vez no fim; o modelo final é retreinado com 2022 + 2023)
+- [ ] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte · à espera do MLflow na VM1 e do helper do Duarte
 
 **Domingo 8**
 

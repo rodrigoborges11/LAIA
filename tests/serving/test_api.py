@@ -53,6 +53,13 @@ def test_classify_rejects_request_without_instances():
     assert response.status_code == 422
 
 
+def test_classify_rejects_empty_instances():
+    response = client.post("/classify", json={"instances": []})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "instances"]
+
+
 def test_classify_rejects_flight_missing_required_field():
     flight = {k: v for k, v in FLIGHT.items() if k != "ORIGIN"}
 
@@ -60,3 +67,49 @@ def test_classify_rejects_flight_missing_required_field():
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "instances", 1, "ORIGIN"]
+
+
+def test_classify_rejects_body_that_is_not_json():
+    response = client.post(
+        "/classify",
+        content="not json",
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_classify_rejects_instances_that_is_not_a_list():
+    response = client.post("/classify", json={"instances": FLIGHT})
+
+    assert response.status_code == 422
+
+
+def test_classify_rejects_wrong_type_in_required_field():
+    flight = {**FLIGHT, "FL_DATE": "not a date"}
+
+    response = client.post("/classify", json={"instances": [FLIGHT, flight]})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "instances", 1, "FL_DATE"]
+
+
+def test_classify_rejects_wrong_type_in_optional_field():
+    # Group decision: a corrupted field makes the whole record untrustworthy
+    flight = {**FLIGHT, "DISTANCE": "abc"}
+
+    response = client.post("/classify", json={"instances": [flight]})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "instances", 0, "DISTANCE"]
+
+
+def test_classify_accepts_missing_optional_fields():
+    required = {
+        k: FLIGHT[k] for k in ("FL_DATE", "OP_UNIQUE_CARRIER", "ORIGIN", "DEST")
+    }
+
+    response = client.post("/classify", json={"instances": [required]})
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}

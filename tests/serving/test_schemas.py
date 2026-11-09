@@ -66,6 +66,11 @@ def test_request_requires_instances():
         ClassifyRequest.model_validate({})
 
 
+def test_request_rejects_empty_instances():
+    with pytest.raises(ValidationError):
+        ClassifyRequest(instances=[])
+
+
 def test_response_only_accepts_known_classes():
     ClassifyResponse(classifications=["on_time", "moderate_delay", "severe_delay"])
 
