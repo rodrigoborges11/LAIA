@@ -9,5 +9,6 @@ __pycache__/
 *.pyc
 mlruns/
 mlartifacts/
+mlflow.db
 .DS_Store
 .env

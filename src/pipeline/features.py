@@ -1,5 +1,15 @@
 import pandas as pd
 
+INPUT_COLUMNS = [
+    "FL_DATE",
+    "OP_UNIQUE_CARRIER",
+    "ORIGIN",
+    "DEST",
+    "CRS_DEP_TIME",
+    "CRS_ARR_TIME",
+    "CRS_ELAPSED_TIME",
+    "DISTANCE",
+]
 CATEGORICAL = ["OP_UNIQUE_CARRIER", "ORIGIN", "DEST"]
 NUMERIC = [
     "MONTH",
@@ -17,7 +27,9 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     date = pd.to_datetime(df["FL_DATE"])
     return pd.DataFrame(
         {
-            **{c: df[c].astype("object") for c in CATEGORICAL},
+            # LightGBM remaps categories to the training ones at predict time,
+            # so unseen carriers/airports become missing instead of failing.
+            **{c: df[c].astype("category") for c in CATEGORICAL},
             "MONTH": date.dt.month,
             "DAY_OF_WEEK": date.dt.day_of_week,
             "DAY_OF_MONTH": date.dt.day,
