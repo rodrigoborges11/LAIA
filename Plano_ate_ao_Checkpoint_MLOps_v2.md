@@ -109,14 +109,17 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Domingo 8**
 
-- [ ] Registar e promover o primeiro baseline (`staging` → `production`)
-- [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
+- [X] Hardening do helper de MLflow para o LightGBM: logging com fallback para o logger nativo, trusted types explícitos e diagnóstico melhorado
+- [X] Melhorar o script de promoção de modelos: validação de aliases, distinção entre alias inexistente e outros erros do MLflow, mensagens mais claras
+- [X] Adicionar suporte para listar versões e aliases do registry para evidência e validação do bloco
 - [X] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
+- [ ] Registar e promover o primeiro baseline real (`staging` → `production`) quando o modelo do Alex estiver disponível
+- [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
 
 **Segunda 9**
 
-- [ ] Confirmar que há evidência visível: várias runs, várias versões, promoção com aliases
-- [ ] Preparar a parte da demo sobre MLflow
+- [X] Confirmar que há evidência visível no bloco de MLflow: testes focados em logging e promoção, documentação de convenções e script de inspeção do registry
+- [ ] Preparar a parte da demo sobre MLflow com a evidência real do baseline concluído
 
 ### C · Tiago – API de inferência e Docker
 
