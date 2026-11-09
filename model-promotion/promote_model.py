@@ -7,6 +7,23 @@ from mlflow.tracking import MlflowClient
 DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
 
 
+def _is_missing_model_resource(exc: MlflowException) -> bool:
+    """Detecta recurso ausente no registry do MLflow sem confundir outros erros."""
+    error_code = getattr(exc, "error_code", None)
+    if error_code == "RESOURCE_DOES_NOT_EXIST":
+        return True
+    message = str(exc).lower()
+    return any(
+        token in message
+        for token in (
+            "resource does not exist",
+            "no model tagged",
+            "no model version",
+            "not found",
+        )
+    )
+
+
 def promote_model(
     from_alias: str | None = None,
     to_alias: str | None = None,
@@ -42,7 +59,7 @@ def promote_model(
                 f"'{from_alias}'"
             )
         except MlflowException as exc:
-            if getattr(exc, "error_code", None) == "RESOURCE_DOES_NOT_EXIST":
+            if _is_missing_model_resource(exc):
                 raise RuntimeError(
                     f"Alias '{from_alias}' não existe para o modelo '{model_name}'."
                 ) from exc
