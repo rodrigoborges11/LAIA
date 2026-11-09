@@ -79,7 +79,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
   - [X] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC · gerada, falta passar ao Rodrigo
 - [X] Feature engineering mínima (data, hora prevista, companhia, origem, destino, distância)
 - [X] Implementar o split temporal: treino 2022, validação jan-jun 2023, teste jul-dez 2023 (o teste só se usa uma vez no fim; o modelo final é retreinado com 2022 + 2023)
-- [ ] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte · à espera do MLflow na VM1 e do helper do Duarte
+- [X] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte · `src/pipeline/train.py`, testado com MLflow local (referência macro-F1 0,29; LightGBM na amostra de 1 % 0,36)
 
 **Domingo 8**
 
