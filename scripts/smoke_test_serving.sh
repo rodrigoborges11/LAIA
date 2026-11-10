@@ -19,7 +19,9 @@ for _ in $(seq 1 30); do
 done
 
 health=$(curl -sf "http://localhost:$PORT/health")
-[ "$health" = '{"status":"ok"}' ] || { echo "FAIL /health: $health"; exit 1; }
+status=$(echo "$health" | python3 -c "import json, sys; print(json.load(sys.stdin)['status'])")
+[ "$status" = "ok" ] || { echo "FAIL /health: $health"; exit 1; }
+echo "Model in the image: $(echo "$health" | python3 -c "import json, sys; print(json.load(sys.stdin)['model'])")"
 
 classify=$(curl -sf -X POST "http://localhost:$PORT/classify" \
     -H "Content-Type: application/json" \

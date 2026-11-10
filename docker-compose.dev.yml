@@ -1,0 +1,38 @@
+# Local development stack: MLflow (with Postgres) and the inference API.
+#
+#   docker compose -f docker-compose.dev.yml up -d --build
+#   (on macOS port 5000 is taken by AirPlay: MLFLOW_PORT=5050 docker compose ...)
+#
+# Train against this MLflow with the training image:
+#   docker compose -f docker-compose.dev.yml run --rm training \
+#       --data data/processed/dev_sample.parquet --register
+#
+# The API serves the model in ./model (scripts/download_model.py puts one
+# there); restart the api service after changing it.
+include:
+  - docker/mlflow/docker-compose.yml
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/serving.Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./model:/app/model:ro
+
+  training:
+    build:
+      context: .
+      dockerfile: docker/training.Dockerfile
+    profiles: ["train"]
+    depends_on:
+      - mlflow
+    # Shares MLflow's network so it reaches it as localhost: MLflow 3 rejects
+    # unknown Host headers such as "mlflow" (localhost and private IPs are fine)
+    network_mode: "service:mlflow"
+    environment:
+      MLFLOW_TRACKING_URI: http://localhost:5000
+    volumes:
+      - ./data:/app/data

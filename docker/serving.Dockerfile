@@ -16,12 +16,16 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-cache
 
 COPY src/ ./src/
+# Filled by the CI build (scripts/download_model.py); without a model the API
+# falls back to the dummy one
+COPY model/ ./model/
 
 RUN useradd --create-home --uid 1000 app
 USER app
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH="/app/src" \
+    MODEL_PATH="/app/model" \
     PYTHONUNBUFFERED=1
 
 EXPOSE 8000
