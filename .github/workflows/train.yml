@@ -49,8 +49,8 @@ jobs:
         run: |
           VERSION=$(uv run python -c "
           import mlflow
-          client = mlflow.MlflowClient()
-          versions = client.get_latest_versions('flight-delay-classifier')
+          client = mlflow.MlflowClient('http://10.17.0.204:5000')
+          versions = client.search_model_versions(\"name='flight-delay-classifier'\")
           print(max(int(v.version) for v in versions))
           ")
           uv run python model-promotion/promote_model.py \
