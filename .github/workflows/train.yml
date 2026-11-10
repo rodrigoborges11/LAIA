@@ -1,0 +1,59 @@
+name: Train
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/pipeline/**"
+      - "data/**/*.dvc"
+      - "*.dvc"
+  workflow_dispatch:
+    inputs:
+      data:
+        description: "Parquet de treino"
+        default: "data/processed/flights.parquet"
+        required: false
+      promote_to_staging:
+        description: "Promover para staging após treino"
+        type: boolean
+        default: true
+
+jobs:
+  train:
+    runs-on: [self-hosted, vm1]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Configure DVC local remote
+        run: uv run dvc remote modify --local vm1 url /home/admin/dvc-store
+
+      - name: Pull data
+        run: uv run dvc pull data/processed/flights.parquet
+
+      - name: Train and register
+        run: |
+          uv run python -m pipeline.train \
+            --data ${{ inputs.data || 'data/processed/flights.parquet' }} \
+            --register
+
+      - name: Promote to staging
+        if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
+        run: |
+          VERSION=$(uv run python -c "
+          import mlflow
+          client = mlflow.MlflowClient()
+          versions = client.get_latest_versions('flight-delay-classifier')
+          print(max(int(v.version) for v in versions))
+          ")
+          uv run python model-promotion/promote_model.py \
+            --to-alias staging \
+            --version "$VERSION" \
+            --model-name flight-delay-classifier
