@@ -188,7 +188,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Segunda 9**
 
-- [ ] Testar o pipeline de ponta a ponta (merge na `main` → treino → build → deploy → endpoint a responder)
+- [X] Testar o pipeline de ponta a ponta (merge na `main` → treino → build → deploy → endpoint a responder) · train.yml → v4 staging → production → build.yml → deploy.yml → `curl http://10.17.0.240:8000/health` = `{"status":"ok","model":"Pipeline"}`; 10 Nov
 - [ ] Registar o endpoint
 - [ ] Verificar que o repositório é reproduzível (clone + README = tudo a funcionar)
 - [ ] Se houver tempo: quality gate para `staging` (macro-F1 acima do mínimo e melhor que a referência) e aprovação manual para `production`. Se não houver, fica para depois do checkpoint.
