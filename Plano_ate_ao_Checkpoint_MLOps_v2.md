@@ -76,14 +76,14 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] EDA rápida: confirmar o número de voos, o tamanho por linha e a percentagem de cada classe; valores em falta e cardinalidade das categóricas
 - [X] Script com seed fixa que gera as duas amostras a partir dos dados filtrados, estratificadas por classe e mês:
   - [X] CI: 50 voos por mês (1.200 no total), com pelo menos alguns voos de cada classe, em `tests/data/` (o Tiago e o Rodrigo precisam dela para os testes)
-  - [X] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC · gerada, falta passar ao Rodrigo
+  - [X] Desenvolvimento: 1% dos voos, em Parquet; passar ao Rodrigo, junto com os dados, para versionar no DVC · gerada; combinado com o Rodrigo copiar `data/processed/` (127 MB) para a VM1 e descarregar lá os CSV com `scripts/download_data.py`
 - [X] Feature engineering mínima (data, hora prevista, companhia, origem, destino, distância)
 - [X] Implementar o split temporal: treino 2022, validação jan-jun 2023, teste jul-dez 2023 (o teste só se usa uma vez no fim; o modelo final é retreinado com 2022 + 2023)
 - [X] Script de treino parametrizável, usando o helper de logging e as funções de métricas do Duarte · `src/pipeline/train.py`, testado com MLflow local (referência macro-F1 0,29; LightGBM na amostra de 1 % 0,36)
 
 **Domingo 8**
 
-- [X] De manhã: treinar o baseline como um único pipeline (pré-processamento + LightGBM com pesos por classe), que trata categorias nunca vistas e valores em falta, e entregar o artefacto ao Duarte e ao Tiago · treinado (macro-F1 0,380 na validação); falta repetir no MLflow da VM1 para entregar o artefacto
+- [X] De manhã: treinar o baseline como um único pipeline (pré-processamento + LightGBM com pesos por classe), que trata categorias nunca vistas e valores em falta, e entregar o artefacto ao Duarte e ao Tiago · registado no MLflow da VM1: `models:/flight-delay-classifier/1` (dados todos, macro-F1 0,380 na validação); assinatura em `float64`, a API tem de converter os números para `float` antes do `predict`
 - [X] Treinar também o modelo de referência que prevê sempre a classe mais comum · macro-F1 0,292
 - [X] Correr algumas experiências comparáveis (2 a 3 configurações) · amostra de 1 % vs. dados todos, 31 folhas × 300 árvores vs. 63 × 500; resultados em `docs/dados.md`
 
