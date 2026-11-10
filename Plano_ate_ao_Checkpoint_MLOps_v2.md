@@ -146,7 +146,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Segunda 9**
 
-- [ ] Testar o endpoint na VM2 a partir de fora, com o formato exato da avaliação
+- [X] Testar o endpoint na VM2 a partir de fora, com o formato exato da avaliação · `POST /classify` responde `{"classifications":["on_time"]}`; 10 Nov
 - [ ] Preparar a parte da demo sobre a API
 
 ### D · Rodrigo – Infraestrutura, DVC e CI/CD
