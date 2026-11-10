@@ -336,6 +336,19 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 
 ---
 
+## Pós-checkpoint (entrega final: 11 dezembro)
+
+- [ ] **Monitorização** — Prometheus + Grafana na VM2: métricas de latência, throughput e erros da API
+- [ ] **Drift detection** — detetar mudanças na distribuição do input e degradação de performance por subgrupo (companhia, aeroporto)
+- [ ] **Quality gate** — macro-F1 acima do mínimo e melhor que a referência para promoção automática a `staging`; aprovação manual para `production`
+- [ ] **Adicionar accuracy** como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · **Duarte**
+- [ ] **Relatório técnico** — dataset e pré-processamento, modelo, pipeline MLOps, monitorização, reflexão
+- [ ] **Treino contínuo (bónus)** — retreino automático acionado por drift ou degradação de performance
+- [ ] **Melhorar o modelo** — features históricas (média de atrasos por companhia/aeroporto), hiperparâmetros, ensemble
+- [ ] **Avaliações externas** — rondas de dados de 2024+ enviadas pelos docentes; monitorizar e adaptar
+
+---
+
 ## Pontos a lembrar ao grupo
 
 - As VMs expiram a 31 de janeiro de 2027. Confirmar se isso cobre as defesas; se não, pedir prolongamento a tempo.
