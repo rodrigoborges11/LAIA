@@ -1,8 +1,22 @@
-# Dados e features
+# Dados, features e modelo
+
+Decisões do bloco A (dados, features e treino), com a justificação de cada uma. Serve de base ao capítulo do relatório sobre o dataset, o pré-processamento e a estratégia de treino.
+
+## Fluxo e reprodução
+
+```
+data/raw/*.csv (24 meses, BTS)
+  └─ scripts/prepare_data.py   → data/processed/flights.parquet   (filtro, nomes, alvo)
+       ├─ scripts/make_samples.py → tests/data/ci_sample.csv · data/processed/dev_sample.parquet
+       ├─ scripts/eda.py          → resumo dos dados
+       └─ python -m pipeline.train → run no MLflow (pipeline + métricas + matriz de confusão)
+```
+
+Os comandos estão no README. Tudo o que tem aleatoriedade usa seed 42, por isso as amostras e os modelos saem iguais em cada execução.
 
 ## Origem e nomes das colunas
 
-Os ficheiros mensais (`PREZIP`, 2022–2023) usam nomes diferentes da página de seleção de campos da BTS, que é o formato que a avaliação envia (ex.: `FL_DATE`). O `src/pipeline/data.py` renomeia ao carregar:
+O enunciado obriga a usar só 2022 e 2023. Os ficheiros mensais (`PREZIP`) usam nomes diferentes da página de seleção de campos da BTS, que é o formato que a avaliação envia (ex.: `FL_DATE`). O `src/pipeline/data.py` renomeia ao carregar:
 
 | PREZIP | Nome BTS / API |
 |---|---|
@@ -17,15 +31,17 @@ Os ficheiros mensais (`PREZIP`, 2022–2023) usam nomes diferentes da página de
 | `Distance` | `DISTANCE` |
 | `ArrDelay` | `ARR_DELAY` (só para a variável-alvo) |
 
+**Porquê:** treino e API ficam com os mesmos nomes, por isso a API não tem de traduzir nada em cada pedido. Só se carregam estas 15 das cerca de 110 colunas: as outras são leakage ou redundantes, e assim poupa-se memória.
+
 ## Filtro e variável-alvo
 
-- Ficam só voos com `Cancelled == 0`, `Diverted == 0` e `ArrDelay` válido (enunciado, secção 2).
-- Alvo a partir de `ArrDelay` (atrasos negativos = chegou adiantado): `on_time` < 15, `moderate_delay` 15–59, `severe_delay` ≥ 60.
-- Tipos leves (`category`, `float32`) por causa dos 8 GiB da VM1. As colunas inteiras (horas previstas, número do voo) ficam em `float32` e não em `int16`, porque um único valor em falta faria a conversão falhar.
+- Ficam só voos com `Cancelled == 0`, `Diverted == 0` e `ArrDelay` válido, como pede o enunciado (secção 2).
+- O alvo vem de `ArrDelay`, em que um valor negativo quer dizer que o voo chegou adiantado: `on_time` < 15, `moderate_delay` 15–59, `severe_delay` ≥ 60. Os limites são intervalos fechados à esquerda (`pd.cut(..., right=False)`), por isso um atraso de exatamente 15 min conta como `moderate_delay`, e há um teste para isso.
+- Tipos leves (`category`, `float32`) por causa dos 8 GiB da VM1. As colunas inteiras (horas previstas, número do voo) ficam em `float32` e não em `int16`, porque um único valor em falta em dados futuros faria a conversão falhar.
 
-## Colunas proibidas (leakage) — para validar em grupo
+## Colunas proibidas (leakage)
 
-Só se sabem depois da partida, por isso nunca entram no modelo:
+**Regra:** só entra no modelo informação que se conhece antes da partida prevista (enunciado, secção 2). Estas colunas só se sabem depois e nunca entram:
 
 - **Partida real:** `DepTime`, `DepDelay`, `DepDelayMinutes`, `DepDel15`, `DepartureDelayGroups`, `FirstDepTime`
 - **Rolagem e voo:** `TaxiOut`, `WheelsOff`, `WheelsOn`, `TaxiIn`, `AirTime`, `ActualElapsedTime`
@@ -33,54 +49,77 @@ Só se sabem depois da partida, por isso nunca entram no modelo:
 - **Causas de atraso:** `CarrierDelay`, `WeatherDelay`, `NASDelay`, `SecurityDelay`, `LateAircraftDelay`
 - **Cancelamento e desvio:** `Cancelled`, `CancellationCode`, `Diverted`, `DivAirportLandings`, `DivReachedDest`, `DivActualElapsedTime`, `DivArrDelay`, `DivDistance`, todas as `Div1…Div5*`, `TotalAddGTime`, `LongestAddGTime`
 
-Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofMonth`/`DayOfWeek` (derivam de `FL_DATE`), IDs e nomes de cidade/estado redundantes com `ORIGIN`/`DEST`.
+Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofMonth`/`DayOfWeek` (derivam de `FL_DATE`), e os IDs e nomes de cidade ou estado, que repetem `ORIGIN`/`DEST`.
 
-**Casos duvidosos (decidir em grupo):**
+**Casos duvidosos** (proposta; falta fechar em grupo, pergunta 9 do plano):
 
-- `TAIL_NUM`: conhecida antes da partida, mas o avião pode ser trocado e a cardinalidade é muito alta. Proposta: fora do baseline.
+- `TAIL_NUM`: conhecida antes da partida, mas o avião pode ser trocado e a cardinalidade é muito alta (6349). Proposta: fora do baseline.
 - `OP_CARRIER_FL_NUM`: conhecido antes da partida, mas é um identificador com pouca informação por si só. Proposta: fora do baseline.
-- `DEP_TIME_BLK` / `ARR_TIME_BLK`: vêm das horas *previstas*, por isso não são leakage, mas são redundantes com a hora prevista.
+- `DEP_TIME_BLK` / `ARR_TIME_BLK`: vêm das horas *previstas*, por isso não são leakage, mas repetem `DEP_HOUR`/`ARR_HOUR`.
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-| Feature | Origem | Tipo |
-|---|---|---|
-| `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST` | colunas originais | categórica |
-| `MONTH`, `DAY_OF_WEEK`, `DAY_OF_MONTH` | `FL_DATE` | numérica |
-| `DEP_HOUR`, `ARR_HOUR` | `CRS_DEP_TIME`, `CRS_ARR_TIME` (HHMM // 100) | numérica |
-| `DISTANCE`, `CRS_ELAPSED_TIME` | colunas originais | numérica |
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas 10 features do modelo. Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
-Campos obrigatórios na API: `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
+| Feature | Origem | Porquê | Importância (gain) |
+|---|---|---|---|
+| `ORIGIN` | coluna original | Congestionamento e clima típico de cada aeroporto; os hubs atrasam mais | 19,2 % |
+| `OP_UNIQUE_CARRIER` | coluna original | Cada companhia tem a sua frota, os seus hubs e a sua pontualidade | 18,5 % |
+| `DEP_HOUR` | `CRS_DEP_TIME` // 100 | Os atrasos acumulam-se ao longo do dia (efeito cascata), e os voos da manhã saem mais a horas | 15,8 % |
+| `MONTH` | `FL_DATE` | Sazonalidade: picos de verão, tempestades de inverno, férias | 14,5 % |
+| `DAY_OF_MONTH` | `FL_DATE` | Junto com o mês, apanha datas específicas (feriados, fim de ano) | 11,7 % |
+| `DEST` | coluna original | Congestionamento no destino | 11,5 % |
+| `ARR_HOUR` | `CRS_ARR_TIME` // 100 | Chegadas em horas de ponta | 4,5 % |
+| `DAY_OF_WEEK` | `FL_DATE` | Padrão semanal de tráfego | 4,0 % |
+| `DISTANCE` | coluna original | Voos longos têm mais margem para recuperar atraso no ar | 0,3 % |
+| `CRS_ELAPSED_TIME` | coluna original | Folga incluída no horário | 0,1 % |
+
+A importância vem do baseline treinado com os dados todos (soma do ganho das divisões de cada feature, em percentagem do total).
+
+**O que se tira daqui:**
+
+- **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
+- **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
+- **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
+
+**Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
 
 ## Split temporal
 
 Treino 2022 · validação jan–jun 2023 · teste jul–dez 2023 (`temporal_split`).
 
+**Porquê:**
+
+- A avaliação usa anos seguintes, por isso a validação tem de ser feita "no futuro" em relação ao treino. Um split aleatório misturava dias vizinhos entre treino e validação e dava resultados otimistas.
+- 2022 cobre um ano inteiro de sazonalidade.
+- O teste só se usa uma vez, no fim, e nunca para escolher modelos ou hiperparâmetros.
+- Antes do deploy final, o modelo escolhido é retreinado com 2022 + 2023, para usar os dados mais recentes. Ainda não foi feito.
+
 ## EDA
 
 Saída de `scripts/eda.py` sobre os dados filtrados (2022–2023):
 
-- **Voos:** 13 275 415, que ocupam 456 MiB em memória (36 bytes por linha). Cabem com folga nos 8 GiB da VM1, por isso dá para treinar com os dados todos, sem plano B.
-- **Classes:** `on_time` 79,2 %, `moderate_delay` 13,9 %, `severe_delay` 6,9 %. O desequilíbrio justifica os pesos por classe e o macro-F1. Prever sempre `on_time` dá 79 % de accuracy, mas um macro-F1 de cerca de 0,29.
+- **Voos:** 13 275 415. Em memória ocupam 456 MiB (36 bytes por linha), medidos quando as colunas inteiras ainda eram `int16`; com `float32` são uns 76 MiB a mais. Cabem com folga nos 8 GiB da VM1, por isso dá para treinar com os dados todos.
+- **Classes:** `on_time` 79,2 %, `moderate_delay` 13,9 %, `severe_delay` 6,9 %. O desequilíbrio justifica os pesos por classe e o macro-F1. Prever sempre `on_time` dá 79 % de accuracy, mas um macro-F1 de 0,29.
 - **Estabilidade entre anos:** 2022 (78,9 / 14,1 / 7,0 %) e 2023 (79,4 / 13,7 / 6,9 %) são quase iguais, por isso o split temporal não altera muito a distribuição do alvo.
 - **Split:** treino 6 532 012 · validação 3 279 959 · teste 3 463 444.
 - **Valores em falta:** nenhum nas colunas que guardamos, depois do filtro. Mesmo assim, a API pode receber campos em falta, e o pipeline tem de os tratar.
 - **Cardinalidade:** `OP_UNIQUE_CARRIER` 17 · `ORIGIN` 372 · `DEST` 373 · estados 53 · `TAIL_NUM` 6349. Origem e destino são tratáveis como categóricas no LightGBM; `TAIL_NUM` é demasiado alta para o baseline.
 
-**Amostras** (`scripts/make_samples.py`, seed 42):
+## Amostras (`scripts/make_samples.py`, seed 42)
 
-- **CI:** 1200 voos (50 por mês, com pelo menos 5 de cada classe por mês): 783 / 237 / 180. As classes raras estão sobrerrepresentadas de propósito, para os testes terem sempre exemplos das três.
-- **Desenvolvimento:** 132 758 voos (1 %), com as mesmas proporções do total (79,2 / 13,9 / 6,9 %).
+- **CI:** 1200 voos (50 por mês, com pelo menos 5 de cada classe por mês): 783 / 237 / 180. Fica no repositório, em `tests/data/`, porque os runners do GitHub não chegam às VMs. As classes raras estão sobrerrepresentadas de propósito, para os testes terem sempre exemplos das três. Se um mês não tiver voos suficientes de uma classe, o script falha com uma mensagem clara, em vez de gerar uma amostra incompleta.
+- **Desenvolvimento:** 132 758 voos (1 %), estratificados por mês e classe, com as mesmas proporções do total (79,2 / 13,9 / 6,9 %). Serve para experiências rápidas (segundos em vez de minutos). Fica fora do Git, para ser versionada no DVC.
 
 ## Modelo (`src/pipeline/model.py`, `src/pipeline/train.py`)
 
 Um único pipeline scikit-learn, que é o artefacto registado no MLflow e carregado pela API: `FunctionTransformer(add_features)` seguido do classificador. Recebe as colunas originais da BTS e devolve a classe.
 
-- **LightGBM** com `class_weight="balanced"`: dá peso às classes raras sem duplicar nem apagar dados, de forma coerente com o macro-F1. É rápido em CPU e trata categóricas e valores em falta de forma nativa.
-- **Categorias nunca vistas:** as categóricas entram como `category`. Na previsão, o LightGBM converte-as para as categorias do treino, e uma companhia ou aeroporto desconhecido passa a valor em falta, sem dar erro. Há um teste em `tests/pipeline/test_baseline.py`.
+- **LightGBM** com `class_weight="balanced"`: dá peso às classes raras sem duplicar nem apagar dados, de forma coerente com o macro-F1. É rápido em CPU (treina com 6,5 M voos em 40 s), o que conta, porque o enunciado pede abordagens eficientes, e trata categóricas e valores em falta de forma nativa.
+- **Categorias nunca vistas:** as categóricas entram como `category`. Na previsão, o LightGBM converte-as para as categorias do treino, e uma companhia ou aeroporto desconhecido passa a valor em falta, sem dar erro. É um requisito do enunciado (secção 3B), e há um teste em `tests/pipeline/test_baseline.py`.
 - **Referência:** `DummyClassifier(strategy="most_frequent")` no mesmo pipeline, para medir quanto o modelo ganha de facto.
-- **Serialização:** o MLflow guarda o modelo em skops, que só carrega tipos autorizados com nomes exatos. A lista está em `SKOPS_TRUSTED_TYPES`, ao lado do pipeline.
-- **Avaliação:** treino em 2022, métricas na validação (jan–jun 2023). O teste (jul–dez 2023) não é usado para escolher modelos.
+- **Serialização:** o MLflow guarda o modelo em skops, que, ao contrário do pickle, não executa código arbitrário ao carregar. Em troca, só carrega tipos autorizados, e com nomes exatos (não aceita curingas). A lista está em `SKOPS_TRUSTED_TYPES`, ao lado do pipeline, porque depende dele.
+- **Rastreabilidade:** cada run regista os parâmetros, as métricas, a matriz de confusão, o commit do Git, as datas do split, os dados usados e o tempo de treino.
 
 ## Resultados (validação jan–jun 2023)
 
@@ -96,5 +135,16 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 - **O baseline ganha +0,09 de macro-F1 à referência.** As classes de atraso passam de F1 0 para 0,19–0,26. O F1 de `on_time` desce (0,875 → 0,69) por causa dos pesos por classe: é a troca que o macro-F1 premeia.
 - **Mais dados ajudam:** de 1 % para os dados todos, +0,015.
 - **Mais capacidade quase não ajuda:** o modelo maior ganha +0,002 com o dobro do tempo de treino, e o F1 de `severe` desce ligeiramente. O limite está na informação disponível antes da partida (sem meteorologia nem atrasos em cadeia), não no modelo.
-- **Candidato à promoção:** 31 folhas · 300 árvores. O desempenho é praticamente igual, com metade do custo, e o enunciado pede abordagens eficientes.
-- **Próximas melhorias** (depois do checkpoint): features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora), feriados, e comparar com e sem pesos por classe.
+- **Candidato à promoção:** 31 folhas · 300 árvores. O desempenho é praticamente igual, com metade do custo.
+
+## Limitações e próximos passos
+
+- **Informação limitada:** só se usa o horário. A meteorologia e os atrasos do voo anterior do mesmo avião explicam boa parte dos atrasos, mas não se sabem antes da partida, ou não vêm no pedido da avaliação.
+- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Testar sem `DAY_OF_MONTH` (ver acima).
+- **Experiências a seguir:**
+  - sem `DAY_OF_MONTH`;
+  - sem `DISTANCE` e `CRS_ELAPSED_TIME`;
+  - com e sem pesos por classe;
+  - features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora);
+  - feriados.
+- **Antes do deploy final:** retreinar com 2022 + 2023 e avaliar uma única vez no teste.

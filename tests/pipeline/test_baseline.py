@@ -7,6 +7,7 @@ import skops.io
 from pipeline.data import CLASSES
 from pipeline.features import INPUT_COLUMNS
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
+from pipeline.train import api_like
 
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
@@ -36,6 +37,12 @@ def test_pipeline_loads_back_from_skops_with_trusted_types(model, tmp_path):
     skops.io.dump(pipe, path)
     restored = skops.io.load(path, trusted=SKOPS_TRUSTED_TYPES)
     assert list(restored.predict(x)) == list(pipe.predict(x))
+
+
+def test_signature_sample_uses_json_number_types():
+    df = pd.read_csv(CI_SAMPLE, parse_dates=["FL_DATE"])[INPUT_COLUMNS]
+    x = api_like(df.astype({"DISTANCE": "float32"}))  # Parquet stores float32
+    assert x.select_dtypes("number").dtypes.eq("float64").all()
 
 
 def test_dummy_predicts_most_frequent_class():
