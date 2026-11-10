@@ -192,6 +192,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [ ] Registar o endpoint
 - [ ] Verificar que o repositório é reproduzível (clone + README = tudo a funcionar)
 - [ ] Quality gate para `staging` (macro-F1 acima do mínimo e melhor que a referência) e aprovação manual para `production` · fica para depois do checkpoint
+- [ ] Adicionar accuracy como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · fica para depois do checkpoint
 
 ---
 
