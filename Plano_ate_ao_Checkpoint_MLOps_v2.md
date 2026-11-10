@@ -113,7 +113,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Melhorar o script de promoção de modelos: validação de aliases, distinção entre alias inexistente e outros erros do MLflow, mensagens mais claras
 - [X] Adicionar suporte para listar versões e aliases do registry para evidência e validação do bloco
 - [X] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
-- [ ] Registar e promover o primeiro baseline real (`staging` → `production`) quando o modelo do Alex estiver disponível
+- [X] Registar e promover o primeiro baseline real (`staging` → `production`) quando o modelo do Alex estiver disponível · `flight-delay-classifier@staging` e `@production` apontam para v1 (macro-F1 0,380); promovido pelo Rodrigo em 10 Nov
 - [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
 
 **Segunda 9**
@@ -136,13 +136,13 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Fechar com o Alex a lista de campos obrigatórios e opcionais, a partir das features do modelo
 - [X] Testes unitários da API, usando a amostra do CI
 - [X] Dockerfile de serving
-- [ ] Dockerfile de treino (o workflow de treino do Rodrigo precisa dele no domingo)
+- [X] Dockerfile de treino (o workflow de treino do Rodrigo precisa dele no domingo) · `docker/training.Dockerfile`, PR #11
 
 **Domingo 8**
 
-- [ ] Trocar o modelo falso pelo modelo real, carregado de dentro da imagem
-- [ ] `docker-compose` de desenvolvimento (MLflow + API)
-- [ ] Testar batches pequenos e grandes e confirmar que a ordem é preservada
+- [X] Trocar o modelo falso pelo modelo real, carregado de dentro da imagem · `load_model()` em `serving/model.py`, PR #14
+- [X] `docker-compose` de desenvolvimento (MLflow + API) · `docker-compose.dev.yml`, PR #14
+- [X] Testar batches pequenos e grandes e confirmar que a ordem é preservada · testes em `tests/serving/`, PR #14
 
 **Segunda 9**
 
