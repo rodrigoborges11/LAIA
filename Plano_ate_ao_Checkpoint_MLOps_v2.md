@@ -114,7 +114,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Adicionar suporte para listar versões e aliases do registry para evidência e validação do bloco
 - [X] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
 - [X] Registar e promover o primeiro baseline real (`staging` → `production`) quando o modelo do Alex estiver disponível · `flight-delay-classifier@staging` e `@production` apontam para v1 (macro-F1 0,380); promovido pelo Rodrigo em 10 Nov
-- [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
+- [X] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build · promote_model.py integrado no train.yml (staging automático); 10 Nov
 
 **Segunda 9**
 
