@@ -174,7 +174,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Partilhar com o grupo os recursos e os IPs das VMs
 - [X] VM1: ver com `lsblk` como estão os 100 GiB e criar a pasta dos dados (`/data`)
 - [X] VM1: realocar disco — estender LVM de 28 GiB para 98 GiB (`growpart` + `pvresize` + `lvextend` + `resize2fs`)
-- [ ] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar
+- [X] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar · remote ssh://admin@10.17.0.204/home/admin/dvc-store; data/raw.dvc + data/processed/flights.parquet.dvc commitados; 10 Nov
 - [X] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
 - [X] Guardar credenciais e URLs como GitHub Secrets
 - [X] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens
@@ -182,9 +182,9 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Domingo 8**
 
-- [ ] Workflow de treino no runner da VM1, com `dvc pull` antes de treinar: automático em merges na `main` que mexem no código de treino ou nos `.dvc`, e manual (`workflow_dispatch`)
-- [ ] Workflow de build e push da imagem de serving no runner da VM1, que vai buscar ao MLflow o modelo promovido e o mete dentro da imagem
-- [ ] Workflow de deploy na VM2 (descarrega e corre a imagem; limpa as imagens antigas com `docker image prune`)
+- [X] Workflow de treino no runner da VM1, com `dvc pull` antes de treinar: automático em merges na `main` que mexem no código de treino ou nos `.dvc`, e manual (`workflow_dispatch`) · `.github/workflows/train.yml`; 10 Nov
+- [X] Workflow de build e push da imagem de serving no runner da VM1, que vai buscar ao MLflow o modelo promovido e o mete dentro da imagem · `.github/workflows/build.yml`; 10 Nov
+- [X] Workflow de deploy na VM2 (descarrega e corre a imagem; limpa as imagens antigas com `docker image prune`) · `.github/workflows/deploy.yml`; 10 Nov
 
 **Segunda 9**
 

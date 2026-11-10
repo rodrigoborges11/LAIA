@@ -1,6 +1,12 @@
 name: Train
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/pipeline/**"
+      - "data/**/*.dvc"
+      - "*.dvc"
   workflow_dispatch:
     inputs:
       data:
@@ -35,11 +41,11 @@ jobs:
       - name: Train and register
         run: |
           uv run python -m pipeline.train \
-            --data ${{ inputs.data }} \
+            --data ${{ inputs.data || 'data/processed/flights.parquet' }} \
             --register
 
       - name: Promote to staging
-        if: ${{ inputs.promote_to_staging }}
+        if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
         run: |
           VERSION=$(uv run python -c "
           import mlflow
