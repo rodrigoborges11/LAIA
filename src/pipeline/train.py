@@ -42,6 +42,8 @@ def git_sha() -> str | None:
 
 def api_like(x: pd.DataFrame) -> pd.DataFrame:
     """Same types the API receives from JSON, for the MLflow signature."""
+    # float64, not the Parquet float32: MLflow refuses to downcast JSON numbers.
+    x = x.astype({c: "float64" for c in x.select_dtypes("number")})
     x = x.astype({c: str for c in CATEGORICAL})
     return x.assign(FL_DATE=x["FL_DATE"].dt.strftime("%Y-%m-%d"))
 
