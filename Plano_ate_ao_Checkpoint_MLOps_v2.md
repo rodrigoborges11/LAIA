@@ -338,11 +338,14 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 
 ## Pós-checkpoint (entrega final: 11 dezembro)
 
-- [ ] **Monitorização** — Prometheus + Grafana na VM2: métricas de latência, throughput e erros da API
-- [ ] **Drift detection** — detetar mudanças na distribuição do input e degradação de performance por subgrupo (companhia, aeroporto)
+- [ ] **Monitorização** — Prometheus + Grafana na VM2: métricas de latência, throughput e erros da API; dashboard de performance do modelo
+- [ ] **Monitorização por subgrupo** — performance por companhia aérea e aeroporto de origem; identificar degradação num subgrupo mesmo que a performance global se mantenha
+- [ ] **Drift detection** — detetar mudanças na distribuição do input e degradação de performance ao longo do tempo
+- [ ] **Alerting** — definir e demonstrar estratégias de alerta (ex: queda de macro-F1, drift nos inputs)
 - [ ] **Quality gate** — macro-F1 acima do mínimo e melhor que a referência para promoção automática a `staging`; aprovação manual para `production`
 - [ ] **Adicionar accuracy** como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · **Duarte**
-- [ ] **Relatório técnico** — dataset e pré-processamento, modelo, pipeline MLOps, monitorização, reflexão
+- [ ] **Relatório técnico** — dataset e pré-processamento, modelo, pipeline MLOps, monitorização, reflexão e desafios
+- [ ] **Auto-avaliação e peer-assessment** — relatório individual de contribuição e avaliação dos colegas (entregável obrigatório)
 - [ ] **Treino contínuo (bónus)** — retreino automático acionado por drift ou degradação de performance
 - [ ] **Melhorar o modelo** — features históricas (média de atrasos por companhia/aeroporto), hiperparâmetros, ensemble
 - [ ] **Avaliações externas** — rondas de dados de 2024+ enviadas pelos docentes; monitorizar e adaptar
