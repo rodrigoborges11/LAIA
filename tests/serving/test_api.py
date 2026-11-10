@@ -1,6 +1,10 @@
+import json
+
 from fastapi.testclient import TestClient
 
+import serving.app
 from serving.app import app
+from serving.model import load_model
 
 client = TestClient(app)
 
@@ -113,3 +117,15 @@ def test_classify_accepts_missing_optional_fields():
 
     assert response.status_code == 200
     assert response.json() == {"classifications": ["on_time"]}
+
+
+def test_classify_with_trained_pipeline(monkeypatch, trained_model_path, ci_flights):
+    real_model = load_model(str(trained_model_path))
+    monkeypatch.setattr(serving.app, "model", real_model)
+    instances = json.loads(ci_flights.to_json(orient="records"))
+
+    response = client.post("/classify", json={"instances": instances})
+
+    assert response.status_code == 200
+    expected = [str(p) for p in real_model.predict(ci_flights)]
+    assert response.json()["classifications"] == expected
