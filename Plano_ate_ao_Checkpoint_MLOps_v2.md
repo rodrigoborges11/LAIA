@@ -114,7 +114,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Adicionar suporte para listar versões e aliases do registry para evidência e validação do bloco
 - [X] Garantir que o treino do Alex e o CI falam com o MLflow na VM1
 - [X] Registar e promover o primeiro baseline real (`staging` → `production`) quando o modelo do Alex estiver disponível · `flight-delay-classifier@staging` e `@production` apontam para v1 (macro-F1 0,380); promovido pelo Rodrigo em 10 Nov
-- [ ] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build
+- [X] Ajudar o Rodrigo a ligar o script de promoção aos workflows de treino e de build · promote_model.py integrado no train.yml (staging automático); 10 Nov
 
 **Segunda 9**
 
@@ -146,7 +146,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Segunda 9**
 
-- [ ] Testar o endpoint na VM2 a partir de fora, com o formato exato da avaliação
+- [X] Testar o endpoint na VM2 a partir de fora, com o formato exato da avaliação · `POST /classify` responde `{"classifications":["on_time"]}`; 10 Nov
 - [ ] Preparar a parte da demo sobre a API
 
 ### D · Rodrigo – Infraestrutura, DVC e CI/CD
@@ -188,10 +188,11 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 
 **Segunda 9**
 
-- [ ] Testar o pipeline de ponta a ponta (merge na `main` → treino → build → deploy → endpoint a responder)
+- [X] Testar o pipeline de ponta a ponta (merge na `main` → treino → build → deploy → endpoint a responder) · train.yml → v4 staging → production → build.yml → deploy.yml → `curl http://10.17.0.240:8000/health` = `{"status":"ok","model":"Pipeline"}`; 10 Nov
 - [ ] Registar o endpoint
 - [ ] Verificar que o repositório é reproduzível (clone + README = tudo a funcionar)
-- [ ] Se houver tempo: quality gate para `staging` (macro-F1 acima do mínimo e melhor que a referência) e aprovação manual para `production`. Se não houver, fica para depois do checkpoint.
+- [ ] Quality gate para `staging` (macro-F1 acima do mínimo e melhor que a referência) e aprovação manual para `production` · fica para depois do checkpoint
+- [ ] Adicionar accuracy como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · fica para depois do checkpoint
 
 ---
 
@@ -332,6 +333,22 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 | 8 Nov | Proxy de Artefactos MLflow       | Utilização de `--serve-artifacts` com `--artifacts-destination /mlflow/artifacts`                                                                                                                                                                                 | Evita que clientes remotos (runners CI / developers) tentem escrever artefactos no filesystem local; o servidor MLflow atua como proxy HTTP.                                                                                        | Duarte       |
 | 8 Nov | Imagem Docker MLflow             | Criação de `docker/mlflow/Dockerfile` com `psycopg2-binary` pré-instalado em vez de `pip install` no arranque                                                                                                                                                      | Garante builds reproduzíveis e elimina a dependência de acesso à rede pública a cada reinício do contentor.                                                                                                                          | Duarte       |
 | 8 Nov | Convenções e Nomes MLflow        | Fixar variáveis nativas `MLFLOW_BACKEND_STORE_URI` e nome padrão de modelo `flight-delay-classifier`                                                                                                                                                                | Segue o padrão canónico do MLflow e remove segredos em texto claro dos argumentos de linha de comando.                                                                                                                               | Duarte       |
+
+---
+
+## Pós-checkpoint (entrega final: 11 dezembro)
+
+- [ ] **Monitorização** — Prometheus + Grafana na VM2: métricas de latência, throughput e erros da API; dashboard de performance do modelo
+- [ ] **Monitorização por subgrupo** — performance por companhia aérea e aeroporto de origem; identificar degradação num subgrupo mesmo que a performance global se mantenha
+- [ ] **Drift detection** — detetar mudanças na distribuição do input e degradação de performance ao longo do tempo
+- [ ] **Alerting** — definir e demonstrar estratégias de alerta (ex: queda de macro-F1, drift nos inputs)
+- [ ] **Quality gate** — macro-F1 acima do mínimo e melhor que a referência para promoção automática a `staging`; aprovação manual para `production`
+- [ ] **Adicionar accuracy** como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · **Duarte**
+- [ ] **Relatório técnico** — dataset e pré-processamento, modelo, pipeline MLOps, monitorização, reflexão e desafios
+- [ ] **Auto-avaliação e peer-assessment** — relatório individual de contribuição e avaliação dos colegas (entregável obrigatório)
+- [ ] **Treino contínuo (bónus)** — retreino automático acionado por drift ou degradação de performance
+- [ ] **Melhorar o modelo** — features históricas (média de atrasos por companhia/aeroporto), hiperparâmetros, ensemble
+- [ ] **Avaliações externas** — rondas de dados de 2024+ enviadas pelos docentes; monitorizar e adaptar
 
 ---
 
