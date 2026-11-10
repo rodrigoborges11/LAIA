@@ -129,3 +129,38 @@ def test_classify_with_trained_pipeline(monkeypatch, trained_model_path, ci_flig
     assert response.status_code == 200
     expected = [str(p) for p in real_model.predict(ci_flights)]
     assert response.json()["classifications"] == expected
+
+
+class OriginModel:
+    """Test model with a different class per origin airport, to check order."""
+
+    CLASS_BY_ORIGIN = {"JFK": "on_time", "SFO": "moderate_delay", "ORD": "severe_delay"}
+
+    def predict(self, flights):
+        return [self.CLASS_BY_ORIGIN[origin] for origin in flights["ORIGIN"]]
+
+
+def test_classify_preserves_flight_order(monkeypatch):
+    monkeypatch.setattr(serving.app, "model", OriginModel())
+    origins = ["ORD", "JFK", "SFO", "SFO", "JFK", "ORD", "JFK"]
+    instances = [{**FLIGHT, "ORIGIN": origin} for origin in origins]
+
+    response = client.post("/classify", json={"instances": instances})
+
+    assert response.status_code == 200
+    expected = [OriginModel.CLASS_BY_ORIGIN[origin] for origin in origins]
+    assert response.json()["classifications"] == expected
+
+
+def test_classify_large_batch(monkeypatch):
+    monkeypatch.setattr(serving.app, "model", OriginModel())
+    origins = ["JFK", "SFO", "ORD"] * 2000
+    instances = [{**FLIGHT, "ORIGIN": origin} for origin in origins]
+
+    response = client.post("/classify", json={"instances": instances})
+
+    assert response.status_code == 200
+    classifications = response.json()["classifications"]
+    assert len(classifications) == 6000
+    assert classifications[:3] == ["on_time", "moderate_delay", "severe_delay"]
+    assert classifications[-1] == "severe_delay"
