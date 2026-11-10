@@ -17,11 +17,19 @@ FLIGHT = {
 }
 
 
-def test_health_returns_ok():
+def test_health_returns_ok_and_dummy_model_by_default():
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "model": "DummyModel"}
+
+
+def test_health_reports_trained_model(monkeypatch, trained_model_path):
+    monkeypatch.setattr(serving.app, "model", load_model(str(trained_model_path)))
+
+    response = client.get("/health")
+
+    assert response.json() == {"status": "ok", "model": "Pipeline"}
 
 
 def test_classify_returns_one_class_per_flight():

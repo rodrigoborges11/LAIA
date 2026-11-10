@@ -10,7 +10,8 @@ model = load_model()
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok"}
+    # "DummyModel" means no trained model was found in MODEL_PATH
+    return {"status": "ok", "model": type(model).__name__}
 
 
 @app.post("/classify")
