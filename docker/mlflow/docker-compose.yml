@@ -25,7 +25,8 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "5000:5000"
+      # Host port can be changed with MLFLOW_PORT (5000 is taken by AirPlay on macOS)
+      - "${MLFLOW_PORT:-5000}:5000"
     environment:
       - MLFLOW_BACKEND_STORE_URI=postgresql://${POSTGRES_USER:-mlflow_user}:${POSTGRES_PASSWORD:-mlflow_secret_pass}@postgres:5432/${POSTGRES_DB:-mlflow}
     volumes:
