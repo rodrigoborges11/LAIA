@@ -48,7 +48,20 @@ class FlightRecord(BaseModel):
         return value  # anything else is left for pydantic to validate
 
 
+Mode = Literal["sandbox", "live"]
+
+
 class ClassifyRequest(BaseModel):
+    """A batch from the leaderboard.
+
+    request_id links the predictions to the labels that arrive later on
+    /labels. mode tells test traffic (sandbox, January 2024, never scored)
+    from scored traffic (live); only live may feed monitoring and drift.
+    Both are optional so that manual requests without them still work.
+    """
+
+    request_id: str | None = None
+    mode: Mode | None = None
     instances: list[FlightRecord] = Field(min_length=1)
 
 

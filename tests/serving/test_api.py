@@ -203,3 +203,30 @@ def test_classify_with_trained_pipeline_handles_nulls(
     classifications = response.json()["classifications"]
     assert len(classifications) == len(instances)
     assert set(classifications) <= {"on_time", "moderate_delay", "severe_delay"}
+
+
+def test_classify_accepts_leaderboard_request():
+    # Same shape as the example in the leaderboard email
+    body = {"request_id": "abc-123", "mode": "live", "instances": [FLIGHT]}
+
+    response = client.post("/classify", json=body)
+
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}
+
+
+def test_classify_accepts_sandbox_mode():
+    body = {"request_id": "abc-123", "mode": "sandbox", "instances": [FLIGHT]}
+
+    response = client.post("/classify", json=body)
+
+    assert response.status_code == 200
+
+
+def test_classify_rejects_unknown_mode():
+    body = {"mode": "test", "instances": [FLIGHT]}
+
+    response = client.post("/classify", json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "mode"]
