@@ -7,6 +7,9 @@ from serving.labels import save_labels
 from serving.model import load_model
 from serving.schemas import ClassifyRequest, ClassifyResponse
 
+# Without this only warnings reach the container logs, and the request_id
+# and mode of each request would not be visible
+logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Flight Delay Severity API")
