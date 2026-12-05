@@ -1,8 +1,9 @@
 import logging
 
 import pandas as pd
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
+from serving.labels import save_labels
 from serving.model import load_model
 from serving.schemas import ClassifyRequest, ClassifyResponse
 
@@ -29,3 +30,30 @@ def classify(request: ClassifyRequest) -> ClassifyResponse:
         len(flights),
     )
     return ClassifyResponse(classifications=[str(p) for p in predictions])
+
+
+@app.post("/labels")
+async def labels(request: Request) -> dict[str, str]:
+    """Receives the true outcomes from the leaderboard after scoring.
+
+    Always answers 200: the leaderboard treats any other status as the
+    endpoint being down. A body that is not JSON or cannot be stored is
+    logged and dropped instead of failing the request.
+    """
+    try:
+        payload = await request.json()
+    except ValueError:
+        logger.warning("labels: body is not valid JSON, ignored")
+        return {"status": "ok"}
+
+    summary = payload if isinstance(payload, dict) else {}
+    logger.info(
+        "labels request_id=%s mode=%s",
+        summary.get("request_id"),
+        summary.get("mode"),
+    )
+    try:
+        save_labels(payload)
+    except Exception:
+        logger.exception("labels: could not store payload")
+    return {"status": "ok"}
