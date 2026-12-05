@@ -1,0 +1,391 @@
+# Plano Final – MLOps Atrasos de Voos (pós-checkpoint)
+
+5 Dez 2026 · @rodrigo · aplicado o feedback do stor e cruzado com o enunciado v1.1
+
+**Deadline interno: quinta, 10 de dezembro, final do dia.** A entrega oficial é **sexta, 11 de dezembro**, mas sexta fica reservada para buffer, envio e ensaio final. Tudo o que tem de ficar pronto, fica pronto na quinta.
+
+A entrega vale 95 % da nota. A defesa é individual e qualquer um pode ser questionado sobre qualquer bloco. Entregáveis: sistema fim-a-fim com deployment, monitorização e drift management; relatório técnico; auto e peer-assessment.
+
+**Princípio orientador:** o endpoint no leaderboard **nunca** pode cair e tudo tem de poder voltar atrás em menos de 5 minutos. Primeiro consolida-se o que já funciona (API, treino, deploy), depois adiciona-se monitorização e melhorias do modelo. Um sistema completo com um modelo médio vale mais do que um modelo bom sem monitorização.
+
+**Macro-F1 é o critério do leaderboard** (média das últimas 24 h), mas a nota do projeto é dada à qualidade da engenharia — reprodutibilidade, automação, fiabilidade. Não corremos atrás do macro-F1 à custa da robustez.
+
+---
+
+## Feedback do stor no checkpoint (base deste plano)
+
+Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
+
+1. **Cross-validation com time series.** O split único treino/val/teste não chega. Precisamos de `TimeSeriesSplit` com várias janelas para escolher hiperparâmetros com rigor.
+2. **Features posteriores ao voo mas só de voos passados.** Médias de atrasos por companhia, aeroporto e hora, calculadas a partir de voos cuja chegada é anterior à partida prevista do voo que estamos a prever. Não é leakage porque a estatística só vê o passado em relação ao instante da previsão.
+3. **CI faz build das imagens antes do treino.** Os `smoke_test_*.sh` não deviam correr na máquina. Uma imagem de treino e uma de serving são construídas na CI (uma fase antes do treino), e o treino corre dentro da imagem de treino, não com `uv sync` à parte no runner.
+4. **Staging não está feito.** Ter o alias `@staging` no MLflow não é staging. Precisamos de um deploy real a correr algures contra o qual se fazem testes antes de promover a `production`.
+5. **Leaderboard já está online.** Live scoring desde 28 Nov; o endpoint tem de aceitar `POST /classify` **e** `POST /labels`, distinguir `sandbox` de `live` no campo `mode`, e responder em menos de 30 s.
+
+---
+
+## O que o enunciado (v1.1) exige e onde está no plano
+
+### A. Data and Model Management (20 %)
+- Reproducible data preprocessing pipelines → feito; reforçado por DVC
+- MLflow experiment tracking e Model Registry → feito; reforçado por métricas por subgrupo e quality gate
+- Git e GitHub → feito
+- **(Bónus) DVC** → feito no checkpoint; **integração no CI/CD reforçada** com push automático quando o `/labels` enche novos dados
+
+### B. Automation and Deployment (20 % + 20 %)
+- Automated testing + training em GitHub Actions → feito; refactor para imagens construídas antes do treino `[fb]`
+- Docker container para serving → feito
+- CI/CD automático do deploy → feito; **staging deployado real** antes de production `[fb]`
+- API FastAPI com `/classify` batch → feito
+- `instances` array; nomes originais da BTS → feito
+- `classifications` array na mesma ordem → feito
+- Input validation + categorias nunca vistas → feito
+- **Multiple evaluation rounds + ground-truth labels delayed** → `/labels` novo; sandbox vs live; drift + CT para rounds de 2024+ `[fb-leaderboard]`
+
+### C. Monitoring and Drift Detection (20 %)
+- Overall predictive performance → macro-F1 rolling 24 h em Grafana
+- **Subgrupos (operating airlines + origin airports)** → métricas por companhia e aeroporto
+- Input distribution drift + performance drift ao longo do tempo → PSI + Chi² + macro-F1 rolling
+- **Degradação por subgrupo mesmo com performance global estável** → alerta dedicado por companhia/aeroporto com volume mínimo
+- Alerting strategies → Grafana alerting
+- **(Bónus) Automated retraining por drift/degradação** → workflow `continuous_train.yml`
+
+### Deliverables obrigatórios
+- GitHub Repository + commits significativos → em curso
+- Experiment & Model Versioning com promoção entre stages → feito + evidência visual do staging container a correr
+- CI/CD pipeline testing + training + packaging + deployment → feito + refactor novo
+- Monitoring com drift detection → novo
+- **Technical report** → secções exactamente iguais às do enunciado (ver abaixo)
+- Evidence of MLOps practices → commits, PRs, logs MLflow, histórico de versões, scripts
+- **Self- and Peer-Assessment** → último dia (quinta)
+
+**Secções do relatório (do enunciado, secção 6A):**
+1. Dataset and preprocessing steps · Alex
+2. Model architecture and training strategy · Alex
+3. MLOps pipeline design and implementation · Rodrigo
+4. Monitoring and drift detection approach · Rodrigo + Duarte
+5. Discussion of results and reflections on challenges faced · todos (1 parágrafo cada)
+
+---
+
+## O que já está feito (resumo do checkpoint)
+
+- Modelo baseline LightGBM: macro-F1 0,380 na validação jan-jun 2023 (referência 0,292)
+- Pipeline único (pré-processamento + modelo) registado no MLflow com aliases `staging` e `production`
+- MLflow + Postgres na VM1 (`10.17.0.204:5000`) com proxy de artefactos
+- API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8000`)
+- CI de testes em PRs e push (ruff + pre-commit + pytest)
+- Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` → `deploy.yml`
+- Dados versionados com DVC, remote SSH na VM1
+- Runners self-hosted em ambas as VMs
+- `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
+
+---
+
+## Por que razão o staging precisa de estar deployado
+
+O stor tem razão: `staging` como alias no registry não protege nada. Precisa de estar deployado por três motivos práticos:
+
+1. **Apanha bugs que os testes unitários não apanham.** A imagem pode construir, os unit tests podem passar, e a API cair ao arrancar por causa de uma dependência que não chegou à imagem, de um `MODEL_PATH` mal mapeado, ou de uma categoria no sklearn que serializou e não desserializou. Só subindo o container e batendo nele com HTTP é que isto aparece.
+2. **Serve de rede de segurança para o leaderboard.** O endpoint da VM2 é avaliado em janelas de 30 min desde 28 Nov. Promover uma versão que rebenta a 10 % dos pedidos é perder uma ronda inteira de scoring. Com staging a correr, o workflow de promoção faz smoke + testes de contrato + comparação de métricas contra ele; só se passar é que a versão vai para a produção.
+3. **É evidência concreta de "promotion between stages"** que o enunciado exige (secção 6A, "Experiment Tracking and Model Versioning"). Mostrar na defesa um container de staging a responder com um modelo e um de production com outro, e o workflow que faz a transição, é o que converte o alias em prática.
+
+Decisão: container de serving na VM1 (porta 8001, nome `laia-serving-staging`) aponta sempre para a imagem `:staging` do GHCR. Fica na VM1 porque é onde já corre o MLflow e porque não compete com a produção na VM2 por rede ou CPU.
+
+## Por que razão as features históricas ficam dentro da imagem (e são recalculadas no treino)
+
+As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o atraso médio do carrier `AA` em `JFK` depois de os voos reais terem acontecido. A questão é onde vivem em produção:
+
+- **Opção escolhida: pré-calcular no treino e meter dentro da imagem de serving.** O pipeline de treino calcula uma tabela `(carrier, origin, hour, dia_da_semana) → média de atraso dos últimos N dias`, essa tabela é serializada junto do modelo no artefacto do MLflow, e a imagem de serving carrega-a quando arranca. O `/labels` pode guardar os atrasos reais num ficheiro local para alimentar o próximo treino, mas **não é lido pelo `/classify`**.
+- **Porquê:** o `/classify` não depende de nenhum serviço externo (Redis, base de dados). Se o storage de labels cair, o endpoint continua a responder, o que é requisito do enunciado (robustez a pedidos durante a avaliação). Além disso, as previsões ficam determinísticas por imagem, o que facilita os testes de contrato — pode-se verificar que um input fixo dá sempre a mesma saída.
+- **Trade-off:** as médias ficam congeladas entre treinos. Para atrasos médios por companhia e aeroporto isto é aceitável (mudam lentamente). Se precisarmos de reagir mais depressa a mudanças de contexto, aumenta-se a frequência do retreino ou dispara-se treino quando o drift passa um limiar — é o que o bónus de treino contínuo faz.
+
+---
+
+## Divisão por pessoa (continua igual ao checkpoint)
+
+| Pessoa                 | Bloco                                                        | Entrega até quinta 10                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A** · Alex    | Modelo, features históricas, CV temporal                    | Modelo final retreinado com 2022+2023, CV temporal como evidência, features históricas sem leakage                                                 |
+| **B** · Duarte  | Quality gate, métricas por subgrupo, storage de labels      | Quality gate automático para `staging`; métricas por companhia e aeroporto no MLflow; tabela de predictions+labels em Postgres                      |
+| **C** · Tiago   | `/labels`, sandbox vs live, testes com o formato do leaderboard | `POST /labels` a receber e persistir; distinção `sandbox`/`live`; endpoint testado contra o formato real                                             |
+| **D** · Rodrigo | CI (imagens antes do treino), staging deployed, monitorização, drift, DVC no CI/CD | Build de imagens em cada PR; treino dentro da imagem; staging na VM1; Prometheus+Grafana na VM2; dashboard; alertas; drift detection; DVC push auto |
+
+**Para todos:** rever os PRs dos colegas, escrever o próprio capítulo do relatório à medida que faz a parte, e registar decisões no log.
+
+---
+
+## Tarefas por pessoa
+
+### A · Alex – Modelo, features históricas, CV temporal
+
+**Sábado 5**
+
+- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa e confirmar que não piora em jul-dez 2023 (a importância 11,7 % estava a soar a decorar 2022) · tag `experiment=feature_ablation`
+- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, hora `h` e dia da semana `d`, acrescentar:
+  - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
+  - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
+  - `avg_delay_origin_last_30d` idem por `ORIGIN`
+  - `pct_severe_origin_hour_last_30d` por `(ORIGIN, DEP_HOUR)` (congestionamento horário do aeroporto)
+  - `avg_delay_route_last_30d` por `(ORIGIN, DEST)`
+  - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
+- [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
+
+**Domingo 6**
+
+- [ ] Implementar **time-series cross-validation** `[fb]`: `sklearn.model_selection.TimeSeriesSplit` com 5 folds e `test_size=30 dias` em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
+- [ ] Usar o CV para escolher 2-3 hiperparâmetros (`num_leaves`, `n_estimators`, `learning_rate`) — grid pequeno, sem Optuna (falta de tempo)
+- [ ] Guardar as médias históricas num `lookup_tables.pkl` (ou dentro do mesmo artefacto do MLflow) que a imagem de serving carrega; fallback para carrier/aeroporto nunca vistos (média global)
+
+**Segunda 7**
+
+- [ ] Retreinar o modelo final com 2022 + jan-jun 2023 usando a melhor configuração do CV; validar no teste jul-dez 2023 **uma única vez**, e só depois retreinar com 2022+2023 completo para o modelo que vai para o Registry
+- [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte) e o `lookup_tables.pkl` como artefacto
+- [ ] Pedir ao Duarte para promover a `staging`
+
+**Terça 8**
+
+- [ ] Escrever o **capítulo 1 "Dataset and preprocessing steps"** do relatório (expande o `docs/dados.md`)
+- [ ] Escrever o **capítulo 2 "Model architecture and training strategy"**: pipeline, CV temporal, features históricas, quality gate, resultados (macro-F1, F1 por classe, matriz de confusão, F1 por subgrupo)
+- [ ] Experiência extra se sobrar tempo: feriados dos EUA como feature
+
+**Quarta 9**
+
+- [ ] Preparar slide + explicação da própria parte (3 min, estrutura de 5 bullets)
+- [ ] Ajudar o grupo a escrever o parágrafo "reflexões e desafios" (capítulo 5)
+
+### B · Duarte – Quality gate, métricas por subgrupo, storage de labels
+
+**Sábado 5**
+
+- [ ] Adicionar `accuracy` como métrica no treino (a par do macro-F1, F1 por classe, matriz de confusão) · útil para o leaderboard que também mostra accuracy
+- [ ] Preparar o **quality gate** `[fb]`: script `src/quality_gate.py` que recebe `run_id` e devolve:
+  - `macro_f1 > 0,35` (mínimo absoluto, acima da referência 0,29)
+  - `macro_f1 > current_production_macro_f1 - 0,01` (não piora mais de 1 ponto)
+  - `f1_severe > 0,15` (classe mais rara não se desmancha)
+  - Em cada CV fold, nenhum tem macro-F1 abaixo de 0,32 (estabilidade temporal)
+- [ ] Integrar no `train.yml`: só promove a `staging` se o gate passar; caso contrário, falha o job com mensagem clara
+- [ ] Esquema no Postgres para `predictions` e `labels` (ver decisão a fechar; proposta: schema `monitoring` no mesmo Postgres do MLflow)
+
+**Domingo 6**
+
+- [ ] Métricas **por subgrupo** no treino `[enunciado 3C]`: macro-F1 por `OP_UNIQUE_CARRIER` (top 10 carriers) e por `ORIGIN` (top 20 aeroportos); registar no MLflow como `subgroup.carrier.AA.macro_f1 = 0,37` etc.
+- [ ] Figura adicional: heatmap dos F1 por subgrupo (eixo = carrier, cor = F1)
+- [ ] Documentar as convenções de tags/métricas no `docs/mlflow_conventions.md`
+
+**Segunda 7**
+
+- [ ] Script `src/monitoring/compute_rolling_f1.py` que lê o Postgres, filtra `mode='live'`, calcula macro-F1 das últimas 24 h e por subgrupo, e escreve num ficheiro que o Prometheus apanha via textfile collector
+- [ ] Promover a `staging` o modelo final do Alex; registar no log
+
+**Terça 8**
+
+- [ ] Documentar a estratégia de promoção no capítulo 3 do relatório (gate automático staging + gate manual production; log com todas as promoções); escrever secção "Experiment & Model Versioning"
+- [ ] Preparar demo: MLflow UI com runs, métricas por subgrupo, aliases e histórico de promoções
+
+**Quarta 9**
+
+- [ ] Ajudar o Rodrigo no capítulo 4 "Monitoring and drift detection approach": parte do rolling macro-F1 + subgrupo
+- [ ] Rever os capítulos dos colegas
+
+### C · Tiago – `/labels`, sandbox vs live, formato do leaderboard
+
+**Sábado 5**
+
+- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK`; `/labels` ainda a dar erro até ser implementado — ok
+- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard
+- [ ] Extender `ClassifyRequest` para aceitar `mode: Literal["sandbox", "live"]` (obrigatório conforme o email) e `request_id`
+
+**Domingo 6**
+
+- [ ] Guardar as predictions no Postgres com o `request_id` (sem tocar no `/classify` crítico: escrita assíncrona via `BackgroundTasks` do FastAPI, erros apanhados e logados mas nunca a bloquear a resposta)
+- [ ] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: o `/metrics` do Prometheus (ver Rodrigo) só contabiliza `mode='live'`; sandbox entra num contador separado para debug
+- [ ] Novos testes:
+  - Formato exato do leaderboard (exemplo copiado do email) em `tests/serving/test_leaderboard_format.py`
+  - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` vão para "contadores" diferentes
+  - `/classify` responde em menos de 30 s para batch de 1000 voos (teste de latência)
+
+**Segunda 7**
+
+- [ ] Carregar `lookup_tables.pkl` no `load_model()` (passado pelo Alex); fallback se o ficheiro não existir
+- [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
+- [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
+
+**Terça 8**
+
+- [ ] Escrever a secção "Inference API" dentro do capítulo 3 do relatório (schemas, validação, handling do sandbox, formato do leaderboard, robustez do `/labels`)
+- [ ] Preparar demo: `curl` manual à API com sample real e mostrar a resposta no formato correto
+
+**Quarta 9**
+
+- [ ] Rever os capítulos dos colegas
+- [ ] Preparar slide + explicação da própria parte
+
+### D · Rodrigo – CI refactor, staging deployed, monitorização, drift, DVC no CI/CD
+
+**Sábado 5**
+
+- [ ] **Refactor da CI `[fb]`**: novo workflow `images.yml` que em cada PR para `main` faz, em paralelo, build de `docker/training.Dockerfile` e `docker/serving.Dockerfile`, cada um com cache do uv por `uv.lock`; push para GHCR com tags `:pr-<num>` e `:sha-<short>`
+- [ ] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving
+- [ ] Workflow `train.yml` refactor: em vez de `uv sync` + `python -m pipeline.train`, faz `docker pull ghcr.io/.../laia-training:latest` e corre `docker run --rm -v $DATA:/app/data --network host ghcr.io/.../laia-training:latest --data /app/data/processed/flights.parquet --register`. **Explicar no PR:** o runner só precisa de Docker, não de uv; reprodutibilidade fica fixada pela imagem
+- [ ] Apagar `scripts/smoke_test_training.sh` e `scripts/smoke_test_serving.sh` do caminho crítico — ficam úteis para dev local mas o CI deixa de depender deles
+
+**Domingo 6**
+
+- [ ] **Staging deployado `[fb]`**: compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
+  - `docker pull ghcr.io/.../laia-serving:staging` na VM1
+  - Reinicia o container de staging
+  - Corre `scripts/staging_contract_tests.sh` contra `http://localhost:8001`:
+    - `/health` responde `ok`
+    - `/classify` com CI sample (1200 voos) devolve 1200 classificações em menos de 30 s
+    - Latência média < 100 ms por voo em lotes de 100
+    - Nenhum erro 5xx em 1000 pedidos mal formatados (robustez)
+    - Macro-F1 no CI sample ≥ 0,32 (sanity check em dados conhecidos)
+  - Se passar, workflow pede aprovação manual (GitHub Environment `production`) e promove a imagem para `:production`
+- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest`
+
+**Segunda 7**
+
+- [ ] **Prometheus + Grafana na VM2** `[enunciado 3C]`: compose `docker/monitoring.compose.yml` com Prometheus (scrape `/metrics` da API a cada 15 s), Grafana (dashboards), Alertmanager (emails)
+- [ ] API expõe `/metrics` via `prometheus-fastapi-instrumentator` (histogram de latência, counter de pedidos, counter de predictions por classe, counter de erros)
+- [ ] Métricas **por subgrupo** `[enunciado 3C]`: gauges `prediction_rate{carrier, origin, class}` e `rolling_macro_f1_24h{carrier}` / `{origin}` (alimentadas pelo script do Duarte via textfile collector)
+- [ ] Dashboard Grafana base com: pedidos/s, latência p50/p95, taxa de erros, predictions por classe, macro-F1 24 h
+
+**Terça 8**
+
+- [ ] **Drift detection** `[enunciado 3C]`: script `src/monitoring/drift.py` que a cada hora calcula:
+  - PSI (Population Stability Index) entre a distribuição de cada feature nas últimas 24 h e a distribuição no treino
+  - Chi² para categóricas (`OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`)
+  - Diferença de macro-F1 das últimas 24 h vs baseline do treino
+  - Expõe tudo como métricas Prometheus
+- [ ] **Alertas no Grafana** `[enunciado 3C]`:
+  - `macro_f1_24h < 0,32` durante mais de 2 h → alerta `Performance degradation`
+  - `psi_any_feature > 0,25` → alerta `Input drift`
+  - `prediction_latency_p95 > 5s` → alerta `Latency regression`
+  - `error_rate_5xx > 1%` → alerta `API errors`
+  - **Subgrupo:** algum carrier com macro-F1 < 0,25 com volume > 50 voos/24 h → alerta `Subgroup degradation` (o enunciado pede esta específica)
+- [ ] Testar rollback: `promote_model.py --to-alias production --version <anterior>` + redeploy, medir tempo (objetivo < 5 min)
+
+**Quarta 9**
+
+- [ ] **Treino contínuo (bónus)** `[enunciado 3C-bónus]`: workflow `continuous_train.yml` agendado a cada 24 h que:
+  - Corre o drift script
+  - Se algum alerta disparou, aciona o `train.yml` automaticamente
+  - O novo modelo passa pelo mesmo gate; se chegar a staging e passar os contract tests, dispara email ao grupo a pedir aprovação de production
+- [ ] **DVC integrado no CI/CD** `[enunciado 6A-bónus]`: workflow `dvc_ingest.yml` agendado que puxa os labels novos do `/labels` endpoint (Postgres), filtra `mode='live'`, acrescenta ao `data/processed/flights.parquet`, faz `dvc add` + `dvc push` para o remote da VM1, e abre PR automático com o `.dvc` atualizado. Fecha o loop dados → treino → dados.
+- [ ] **Rounds de 2024+** `[enunciado]`: confirmar que o pipeline de drift + CT reage a dados de meses futuros sem intervenção manual; registar no capítulo 4 do relatório que isto é o mecanismo para rounds
+- [ ] **Verificar reprodutibilidade:** num clone limpo da `main`, seguir o README e chegar a um modelo treinado e a uma API a responder
+- [ ] Escrever o **capítulo 3 "MLOps pipeline design and implementation"** do relatório: CI/CD, imagens, staging, promoção, DVC
+- [ ] Escrever o **capítulo 4 "Monitoring and drift detection approach"** do relatório: Prometheus+Grafana, PSI/Chi², alertas, subgrupo, CT
+
+### Transversais (todos, quinta 10)
+
+- [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
+- [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
+- [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
+- [ ] **Slides + demo final (quinta tarde):**
+  - Abertura (30 s): problema e arquitetura (Rodrigo)
+  - Dados, features e CV (2 min): Alex
+  - MLflow, quality gate, promoção (2 min): Duarte
+  - API e leaderboard (2 min): Tiago
+  - CI/CD, staging, monitorização, drift, CT (3 min): Rodrigo
+  - Demo ao vivo com screencast de backup (3 min): todos
+  - Reflexão e limitações (1 min): Alex
+- [ ] **Submissão quinta à noite** + sexta de manhã apenas para ensaio final e eventual correção
+
+---
+
+## Dependências entre tarefas
+
+**Pode começar já (sábado 5):** Alex (ablação + features históricas), Duarte (accuracy + quality gate), Tiago (`/labels` + verificar sandbox), Rodrigo (imagens na CI).
+
+**Caminho crítico até ao leaderboard estável:**
+`/labels` implementado → endpoint registado → imagens construídas pela CI → treino dentro da imagem → modelo novo promovido a staging → contract tests passam → promoção a production → deploy na VM2 → leaderboard a ver o novo modelo
+
+**Caminho crítico até ao relatório:**
+Features + CV + modelo final → métricas por subgrupo → monitorização a correr → drift + CT a mostrar valores → relatório → slides → ensaio → submissão
+
+| Quem espera     | Por quê                                                   | De quem      |
+| --------------- | --------------------------------------------------------- | ------------ |
+| Tiago           | Schema de `predictions`/`labels` no Postgres              | Duarte       |
+| Tiago           | `lookup_tables.pkl` para carregar na API                  | Alex         |
+| Duarte          | Run final do Alex para passar pelo gate                   | Alex         |
+| Rodrigo         | `/metrics` exposto na API para o Prometheus               | Tiago        |
+| Rodrigo         | Métricas por subgrupo no Postgres para alimentar Grafana | Duarte       |
+| Rodrigo         | Imagem de serving com modelo novo para encher staging     | CI (auto)    |
+| Alex e Duarte   | Imagem de treino nova para treinar dentro dela            | Rodrigo      |
+
+---
+
+## Calendário e marcos de integração (6 dias)
+
+| Dia               | Marco                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Sáb 5**  | Decisões em equipa; `/labels` no ar; imagens de treino e serving a construírem na CI; endpoint registado confirmado no leaderboard |
+| **Dom 6**  | Features históricas e CV temporal no treino; staging container no ar na VM1:8001 com contract tests                               |
+| **Seg 7**  | Modelo final promovido a staging → gate → production; Prometheus + Grafana a correr com métricas base                           |
+| **Ter 8**  | Drift detection + alertas no Grafana; métricas por subgrupo a fluir; API a persistir predictions e labels; capítulos do relatório começados |
+| **Qua 9**  | Continuous training workflow pronto; DVC push automático; ensaio técnico fim-a-fim; drafts do relatório fechados individualmente |
+| **Qui 10** | Relatório final integrado; slides e demo; peer-assessment; **submissão à noite**                                              |
+| **Sex 11** | Buffer: ensaio final e eventual patch; **entrega oficial**                                                                        |
+
+---
+
+## Plano B
+
+- **Features históricas não acabam a tempo:** entrega-se o modelo sem elas, a CV temporal sozinha já é evidência suficiente do ponto do stor.
+- **Drift detection não acaba:** entrega-se Prometheus + Grafana com métricas de latência, throughput, erros e macro-F1 rolling; o drift fica como limitação declarada no relatório.
+- **Alertas automáticos não acabam:** mostram-se os queries do Grafana prontos e explica-se que o destino é email/Slack.
+- **Continuous training não acaba:** fica como "projetado, não implementado" e escreve-se o diagrama. Não é obrigatório.
+- **DVC push auto não acaba:** mantém-se o DVC só a montante (treino) como no checkpoint; perde-se metade do bónus de DVC mas mantém-se a integração mínima.
+- **Staging na VM1 pisa o MLflow:** cai-se para staging efémero no runner da CI (docker run + testes + docker stop).
+- **Modelo novo rebenta no leaderboard:** `git revert` do deploy + `promote_model.py --to-alias production --version <anterior>` + redeploy. Testado terça.
+
+---
+
+## Decisões a fechar em equipa (sábado 5 de manhã)
+
+Cada decisão fica no log com motivo.
+
+1. 🔴 **Schema de `predictions`/`labels`:** só em Postgres do MLflow, ou DB separado? Proposta: tabelas num novo schema `monitoring` no mesmo Postgres (reaproveita infra).
+2. 🔴 **Janela do rolling macro-F1:** 24 h (igual ao leaderboard) ou 6 h (reage mais depressa)? Proposta: 24 h principal + 6 h como métrica secundária.
+3. 🔴 **Número de folds da CV temporal:** 3 (rápido), 5 (padrão), 7 (lento)? Proposta: 5.
+4. 🔴 **Janela das features históricas:** 7 dias, 30 dias, 90 dias? Proposta: 30 dias.
+5. 🟡 **Treino contínuo:** semanal agendado ou só acionado por drift? Proposta: só acionado por drift (evidencia melhor o conceito no relatório).
+6. 🟡 **Que carriers e aeroportos entram nas métricas por subgrupo:** top-10 ou todos? Proposta: top-10 + "outros" como baldes agregados.
+7. 🟢 **Formato do relatório:** LaTeX (overleaf partilhado) ou markdown exportado para PDF? Proposta: markdown + pandoc, mais rápido com commits no repo.
+
+---
+
+## Pós-entrega (depois de sexta 11)
+
+- Defesa individual (dia a combinar): cada um tem de perceber e justificar qualquer parte do projeto, incluindo o código do colega. Ensaiar perguntas difíceis na segunda-feira seguinte entre o grupo.
+- Expiração das VMs: **31 de janeiro de 2027.** Se as defesas forem depois disso, pedir prolongamento com antecedência.
+
+---
+
+## Pontos a lembrar ao grupo
+
+- Commits pequenos e com mensagens úteis. Conta para a nota (evidência de "Code Versioning").
+- Explica a tua parte ao grupo assim que a acabares, não só no ensaio.
+- **O endpoint não pode cair.** Qualquer coisa que toque na imagem de produção passa pelo gate; qualquer deploy é testável em staging primeiro.
+- **"O LLM sugeriu" não é justificação.** Cada decisão tem uma razão própria registada no log.
+- Até quarta 9 à noite, a monitorização tem de estar a mostrar métricas reais do leaderboard. Se não estiver, corta-se âmbito (CT primeiro, depois alertas por subgrupo), não pipeline.
+- **Sexta 11 é apenas buffer.** O objetivo é submeter quinta à noite; sexta só serve para apagar fogos.
+
+---
+
+## Log de decisões (continuação do checkpoint)
+
+| Data  | Questão                          | Decisão                                                                                                              | Motivo                                                                                                                                                | Quem propôs |
+| ----- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| 5 Dez | Staging deployado                 | Container na VM1 porta 8001 com imagem `:staging`; contract tests contra ele antes de promover a `production`     | `staging` como alias no Registry não protege contra bugs de arranque; staging real apanha regressões antes do leaderboard                            | Grupo        |
+| 5 Dez | Features históricas               | Pré-calculadas no treino, serializadas junto do modelo, carregadas na imagem de serving; `/labels` só alimenta próximo treino | `/classify` fica auto-contido e não cai se o storage cair; previsões determinísticas por imagem simplificam testes                          | Grupo        |
+| 5 Dez | CV temporal                       | `TimeSeriesSplit` com 5 folds, test_size 30 dias, usado para hiperparâmetros                                         | Feedback do stor; o split único sobrestima/subestima com um fold de sorte; 5 folds equilibram custo e robustez                                       | Grupo        |
+| 5 Dez | CI antes do treino                | Workflow dedicado em cada PR constrói imagens de treino e serving; o treino corre dentro da imagem de treino, não com `uv sync` no runner | Feedback do stor; reprodutibilidade definida pela imagem, não por ferramentas locais; o runner da VM1 fica mais simples                | Grupo        |
+| 5 Dez | Quality gate                      | macro-F1 > 0,35 e > produção - 0,01 e F1_severe > 0,15 e todos os folds > 0,32                                  | Ficou em aberto no checkpoint; números vêm do baseline atual (0,38) mais uma margem razoável                                                        | Duarte       |
+| 5 Dez | Monitorização                     | Prometheus + Grafana na VM2; API expõe `/metrics`; métricas de infra, modelo e subgrupo                              | Pedido do enunciado; Prometheus é padrão e integra-se com Grafana nativamente; a VM2 tem recursos para correr isto ao lado da API                   | Rodrigo      |
+| 5 Dez | Drift detection                   | PSI para numéricas, Chi² para categóricas, janela 24 h vs treino                                                     | PSI e Chi² são standard, interpretáveis (0,1 moderado, 0,25 significativo) e baratos de calcular                                                    | Rodrigo      |
+| 5 Dez | Treino contínuo (bónus)           | Acionado por drift ou degradação, não agendado                                                                      | Evidencia melhor o conceito de CT no relatório do que um cron qualquer                                                                                | Grupo        |
+| 5 Dez | DVC integrado no CI/CD (bónus)    | Workflow puxa labels do `/labels` endpoint, acrescenta aos dados e faz `dvc push` com PR automático                 | Enunciado 6A pede "integração no CI/CD"; fecha o loop dados → treino → dados e dá peso ao bónus de DVC                                            | Rodrigo      |
+| 5 Dez | Prazo interno                     | Quinta 10 fim do dia; sexta 11 é buffer                                                                              | Nunca entregar no último dia útil; margem para apagar fogos sem comprometer a entrega                                                               | Grupo        |
