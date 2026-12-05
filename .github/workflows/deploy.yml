@@ -31,10 +31,12 @@ jobs:
         run: |
           docker stop laia-serving 2>/dev/null || true
           docker rm laia-serving 2>/dev/null || true
+          # Port 8000 is blocked on the 10.17.0.x VMs, so the leaderboard
+          # reaches the API on 8080 (the container still listens on 8000)
           docker run -d \
             --name laia-serving \
             --restart unless-stopped \
-            -p 8000:8000 \
+            -p 8080:8000 \
             ghcr.io/${{ github.repository_owner }}/laia-serving:latest
 
       - name: Prune old images
