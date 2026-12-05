@@ -13,17 +13,20 @@ BTS_DATE_FORMATS = ("%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y")
 class FlightRecord(BaseModel):
     """One flight, with the original BTS column names.
 
-    Only information known before the scheduled departure. The split between
-    required and optional fields is provisional until the model features are
-    defined. Fields the model does not use are ignored.
+    Only information known before the scheduled departure. Fields the model
+    does not use are ignored.
+
+    The leaderboard may send null in any field, so the four key fields must be
+    present but can be null: one incomplete flight must not fail the whole
+    batch. The model gets a missing value and still returns a class for it.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    FL_DATE: date
-    OP_UNIQUE_CARRIER: str
-    ORIGIN: str
-    DEST: str
+    FL_DATE: date | None
+    OP_UNIQUE_CARRIER: str | None
+    ORIGIN: str | None
+    DEST: str | None
     CRS_DEP_TIME: int | None = None
     CRS_ARR_TIME: int | None = None
     CRS_ELAPSED_TIME: float | None = None
