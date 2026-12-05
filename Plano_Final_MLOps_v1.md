@@ -193,7 +193,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Sábado 5**
 
 - [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK`; `/labels` ainda a dar erro até ser implementado — ok
-- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard
+- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard. **Labels órfãos (decisão 10)**: se o `request_id` não tem predição correspondente em `monitoring.predictions` (ex.: reiniciámos a API entretanto), persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa, e os labels órfãos continuam úteis para o `dvc_ingest.yml` e para o treino futuro
 - [ ] Extender `ClassifyRequest` para aceitar `mode: Literal["sandbox", "live"]` (obrigatório conforme o email) e `request_id`
 
 **Domingo 6**
@@ -229,6 +229,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 - [ ] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving
 - [ ] Workflow `train.yml` refactor: em vez de `uv sync` + `python -m pipeline.train`, faz `docker pull ghcr.io/.../laia-training:latest` e corre `docker run --rm -v $DATA:/app/data --network host ghcr.io/.../laia-training:latest --data /app/data/processed/flights.parquet --register`. **Explicar no PR:** o runner só precisa de Docker, não de uv; reprodutibilidade fica fixada pela imagem
 - [ ] Apagar `scripts/smoke_test_training.sh` e `scripts/smoke_test_serving.sh` do caminho crítico — ficam úteis para dev local mas o CI deixa de depender deles
+- [ ] **Criar Overleaf partilhado** (decisão 7): template IEEE, estrutura das 5 secções do enunciado pré-criada, link partilhado com os 4 para irem escrevendo em paralelo à medida que acabam a parte técnica
 
 **Domingo 6**
 
@@ -241,14 +242,14 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - Latência média < 100 ms por voo em lotes de 100
     - Nenhum erro 5xx em 1000 pedidos mal formatados (robustez)
     - Macro-F1 no CI sample ≥ 0,32 (sanity check em dados conhecidos)
-  - Se passar, workflow pede aprovação manual (GitHub Environment `production`) e promove a imagem para `:production`
+  - **Promoção automática condicional (decisão 9)**: se os contract tests passam **e** `macro-F1_staging > macro-F1_production + 0,005` **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
 - [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest`
 
 **Segunda 7**
 
 - [ ] **Prometheus + Grafana na VM2** `[enunciado 3C]`: compose `docker/monitoring.compose.yml` com Prometheus (scrape `/metrics` da API a cada 15 s), Grafana (dashboards), Alertmanager (emails)
 - [ ] API expõe `/metrics` via `prometheus-fastapi-instrumentator` (histogram de latência, counter de pedidos, counter de predictions por classe, counter de erros)
-- [ ] Métricas **por subgrupo** `[enunciado 3C]`: gauges `prediction_rate{carrier, origin, class}` e `rolling_macro_f1_24h{carrier}` / `{origin}` (alimentadas pelo script do Duarte via textfile collector)
+- [ ] Métricas **por subgrupo** `[enunciado 3C]`: gauges `prediction_rate{carrier, origin, class}` e `rolling_macro_f1_24h{carrier}` / `{origin}` para **top-10 carriers + top-20 aeroportos**; tudo o resto agregado num label `other` (decisão 6, senão o Grafana fica ilegível com 372 aeroportos); alimentadas pelo script do Duarte via textfile collector
 - [ ] Dashboard Grafana base com: pedidos/s, latência p50/p95, taxa de erros, predictions por classe, macro-F1 24 h
 
 **Terça 8**
@@ -258,13 +259,13 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
   - Chi² para categóricas (`OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`)
   - Diferença de macro-F1 das últimas 24 h vs baseline do treino
   - Expõe tudo como métricas Prometheus
-- [ ] **Alertas no Grafana** `[enunciado 3C]`:
+- [ ] **Alertas no Grafana** `[enunciado 3C]` — destino **email para os 4** via Alertmanager (decisão 8):
   - `macro_f1_24h < 0,32` durante mais de 2 h → alerta `Performance degradation`
   - `psi_any_feature > 0,25` → alerta `Input drift`
   - `prediction_latency_p95 > 5s` → alerta `Latency regression`
   - `error_rate_5xx > 1%` → alerta `API errors`
-  - **Subgrupo:** algum carrier com macro-F1 < 0,25 com volume > 50 voos/24 h → alerta `Subgroup degradation` (o enunciado pede esta específica)
-- [ ] Testar rollback: `promote_model.py --to-alias production --version <anterior>` + redeploy, medir tempo (objetivo < 5 min)
+  - **Subgrupo:** algum carrier com macro-F1 < 0,25 com volume > 50 voos/24 h → alerta `Subgroup degradation` (**obrigatório pelo enunciado 3C**: "Identify performance degradation affecting specific subgroups, even when overall performance remains relatively stable")
+- [ ] Testar rollback (decisão 12, só manual): escrever `docs/runbook.md` com o procedimento (`promote_model.py --to-alias production --version <anterior>` + redeploy via `deploy.yml`); testar end-to-end e medir tempo (objetivo < 5 min). Auto-rollback descartado por risco de loop quando o problema é drift.
 
 **Quarta 9**
 
@@ -272,7 +273,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
   - Corre o drift script
   - Se algum alerta disparou, aciona o `train.yml` automaticamente
   - O novo modelo passa pelo mesmo gate; se chegar a staging e passar os contract tests, dispara email ao grupo a pedir aprovação de production
-- [ ] **DVC integrado no CI/CD** `[enunciado 6A-bónus]`: workflow `dvc_ingest.yml` agendado que puxa os labels novos do `/labels` endpoint (Postgres), filtra `mode='live'`, acrescenta ao `data/processed/flights.parquet`, faz `dvc add` + `dvc push` para o remote da VM1, e abre PR automático com o `.dvc` atualizado. Fecha o loop dados → treino → dados.
+- [ ] **DVC integrado no CI/CD + retenção** `[enunciado 6A-bónus]`: workflow `dvc_ingest.yml` agendado que puxa os labels novos do `/labels` endpoint (Postgres), filtra `mode='live'`, acrescenta ao `data/processed/flights.parquet`, faz `dvc add` + `dvc push` para o remote da VM1, e abre PR automático com o `.dvc` atualizado. Fecha o loop dados → treino → dados. **Retenção (decisão 11)**: no mesmo workflow, exportar linhas com `received_at < now() - 90 days` para `data/monitoring/{predictions,labels}_YYYY-MM.parquet` via DVC antes de truncar; para o projeto de 1 mês o caminho nunca dispara, mas fica demonstrado e documentado no relatório.
 - [ ] **Rounds de 2024+** `[enunciado]`: confirmar que o pipeline de drift + CT reage a dados de meses futuros sem intervenção manual; registar no capítulo 4 do relatório que isto é o mecanismo para rounds
 - [ ] **Verificar reprodutibilidade:** num clone limpo da `main`, seguir o README e chegar a um modelo treinado e a uma API a responder
 - [ ] Escrever o **capítulo 3 "MLOps pipeline design and implementation"** do relatório: CI/CD, imagens, staging, promoção, DVC
@@ -280,6 +281,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ### Transversais (todos, quinta 10)
 
+- [ ] **Overleaf criado por Rodrigo em sábado** (decisão 7, LaTeX partilhado) com template IEEE ou ACM; link partilhado com os 4; estrutura das 5 secções pré-criada para cada um escrever a sua
 - [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
 - [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
 - [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
@@ -343,17 +345,22 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 
 ---
 
-## Decisões a fechar em equipa (sábado 5 de manhã)
+## Decisões fechadas (sábado 5 de manhã)
 
-Cada decisão fica no log com motivo.
+Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e se descobriram ao detalhar o fluxo do leaderboard e o storage). O racional de cada uma está nas linhas de 5 Dez do log em baixo.
 
-1. 🔴 **Schema de `predictions`/`labels`:** só em Postgres do MLflow, ou DB separado? Proposta: tabelas num novo schema `monitoring` no mesmo Postgres (reaproveita infra).
-2. 🔴 **Janela do rolling macro-F1:** 24 h (igual ao leaderboard) ou 6 h (reage mais depressa)? Proposta: 24 h principal + 6 h como métrica secundária.
-3. 🔴 **Número de folds da CV temporal:** 3 (rápido), 5 (padrão), 7 (lento)? Proposta: 5.
-4. 🔴 **Janela das features históricas:** 7 dias, 30 dias, 90 dias? Proposta: 30 dias.
-5. 🟡 **Treino contínuo:** semanal agendado ou só acionado por drift? Proposta: só acionado por drift (evidencia melhor o conceito no relatório).
-6. 🟡 **Que carriers e aeroportos entram nas métricas por subgrupo:** top-10 ou todos? Proposta: top-10 + "outros" como baldes agregados.
-7. 🟢 **Formato do relatório:** LaTeX (overleaf partilhado) ou markdown exportado para PDF? Proposta: markdown + pandoc, mais rápido com commits no repo.
+- `monitoring` como schema no mesmo Postgres do MLflow (1)
+- Janela rolling macro-F1 em 24 h (principal) + 6 h (secundária) (2)
+- CV temporal com 5 folds, test_size 30 dias (3)
+- Features históricas com janela de 30 dias (4)
+- CT acionado por drift/degradação, nunca por cron — **confirmado pelo enunciado 3C** (5)
+- Subgrupos: top-10 carriers + top-20 aeroportos + bucket agregado "outros" (6)
+- Relatório em **LaTeX / Overleaf partilhado** (7)
+- Alertas por email para os 4 (8)
+- Promoção a production: **automática condicional** — Opção C: automático se gate passa **e** macro-F1 nova > produção + 0,005 **e** staging contract tests passam **e** nenhum alerta ativo em produção; caso contrário, aprovação manual (9)
+- `/labels` para `request_id` órfão: persiste à mesma, nunca bloquear 200 OK (10)
+- Retenção de 90 dias em Postgres; antes de truncar, exportar para Parquet via DVC (11)
+- Rollback só manual, documentado em `docs/runbook.md`, testado terça 8; sem auto-rollback por risco de loop (12)
 
 ---
 
@@ -377,15 +384,25 @@ Cada decisão fica no log com motivo.
 
 ## Log de decisões (continuação do checkpoint)
 
-| Data  | Questão                          | Decisão                                                                                                              | Motivo                                                                                                                                                | Quem propôs |
-| ----- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| 5 Dez | Staging deployado                 | Container na VM1 porta 8001 com imagem `:staging`; contract tests contra ele antes de promover a `production`     | `staging` como alias no Registry não protege contra bugs de arranque; staging real apanha regressões antes do leaderboard                            | Grupo        |
-| 5 Dez | Features históricas               | Pré-calculadas no treino, serializadas junto do modelo, carregadas na imagem de serving; `/labels` só alimenta próximo treino | `/classify` fica auto-contido e não cai se o storage cair; previsões determinísticas por imagem simplificam testes                          | Grupo        |
-| 5 Dez | CV temporal                       | `TimeSeriesSplit` com 5 folds, test_size 30 dias, usado para hiperparâmetros                                         | Feedback do stor; o split único sobrestima/subestima com um fold de sorte; 5 folds equilibram custo e robustez                                       | Grupo        |
-| 5 Dez | CI antes do treino                | Workflow dedicado em cada PR constrói imagens de treino e serving; o treino corre dentro da imagem de treino, não com `uv sync` no runner | Feedback do stor; reprodutibilidade definida pela imagem, não por ferramentas locais; o runner da VM1 fica mais simples                | Grupo        |
-| 5 Dez | Quality gate                      | macro-F1 > 0,35 e > produção - 0,01 e F1_severe > 0,15 e todos os folds > 0,32                                  | Ficou em aberto no checkpoint; números vêm do baseline atual (0,38) mais uma margem razoável                                                        | Duarte       |
-| 5 Dez | Monitorização                     | Prometheus + Grafana na VM2; API expõe `/metrics`; métricas de infra, modelo e subgrupo                              | Pedido do enunciado; Prometheus é padrão e integra-se com Grafana nativamente; a VM2 tem recursos para correr isto ao lado da API                   | Rodrigo      |
-| 5 Dez | Drift detection                   | PSI para numéricas, Chi² para categóricas, janela 24 h vs treino                                                     | PSI e Chi² são standard, interpretáveis (0,1 moderado, 0,25 significativo) e baratos de calcular                                                    | Rodrigo      |
-| 5 Dez | Treino contínuo (bónus)           | Acionado por drift ou degradação, não agendado                                                                      | Evidencia melhor o conceito de CT no relatório do que um cron qualquer                                                                                | Grupo        |
-| 5 Dez | DVC integrado no CI/CD (bónus)    | Workflow puxa labels do `/labels` endpoint, acrescenta aos dados e faz `dvc push` com PR automático                 | Enunciado 6A pede "integração no CI/CD"; fecha o loop dados → treino → dados e dá peso ao bónus de DVC                                            | Rodrigo      |
-| 5 Dez | Prazo interno                     | Quinta 10 fim do dia; sexta 11 é buffer                                                                              | Nunca entregar no último dia útil; margem para apagar fogos sem comprometer a entrega                                                               | Grupo        |
+| Data  | Questão                             | Decisão                                                                                                              | Motivo                                                                                                                                                | Quem propôs |
+| ----- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| 5 Dez | Staging deployado                     | Container na VM1 porta 8001 com imagem `:staging`; contract tests contra ele antes de promover a `production`     | `staging` como alias no Registry não protege contra bugs de arranque; staging real apanha regressões antes do leaderboard                            | Grupo        |
+| 5 Dez | Features históricas                   | Pré-calculadas no treino, serializadas junto do modelo, carregadas na imagem de serving; `/labels` só alimenta próximo treino | `/classify` fica auto-contido e não cai se o storage cair; previsões determinísticas por imagem simplificam testes                          | Grupo        |
+| 5 Dez | CI antes do treino                    | Workflow dedicado em cada PR constrói imagens de treino e serving; o treino corre dentro da imagem de treino, não com `uv sync` no runner | Feedback do stor; reprodutibilidade definida pela imagem, não por ferramentas locais; o runner da VM1 fica mais simples                | Grupo        |
+| 5 Dez | Quality gate                          | macro-F1 > 0,35 e > produção - 0,01 e F1_severe > 0,15 e todos os folds > 0,32                                  | Ficou em aberto no checkpoint; números vêm do baseline atual (0,38) mais uma margem razoável                                                        | Duarte       |
+| 5 Dez | Monitorização                         | Prometheus + Grafana na VM2; API expõe `/metrics`; métricas de infra, modelo e subgrupo                              | Pedido do enunciado; Prometheus é padrão e integra-se com Grafana nativamente; a VM2 tem recursos para correr isto ao lado da API                   | Rodrigo      |
+| 5 Dez | Drift detection                       | PSI para numéricas, Chi² para categóricas, janela 24 h vs treino                                                     | PSI e Chi² são standard, interpretáveis (0,1 moderado, 0,25 significativo) e baratos de calcular                                                    | Rodrigo      |
+| 5 Dez | DVC integrado no CI/CD (bónus)        | Workflow puxa labels do `/labels` endpoint, acrescenta aos dados e faz `dvc push` com PR automático                 | Enunciado 6A pede "integração no CI/CD"; fecha o loop dados → treino → dados e dá peso ao bónus de DVC                                            | Rodrigo      |
+| 5 Dez | Prazo interno                         | Quinta 10 fim do dia; sexta 11 é buffer                                                                              | Nunca entregar no último dia útil; margem para apagar fogos sem comprometer a entrega                                                               | Grupo        |
+| 5 Dez | **(1) Schema predictions/labels**     | Schema `monitoring` no mesmo Postgres do MLflow                                                                      | Reaproveita a infra que já corre na VM1; volume baixo (~48 k linhas/dia); backup único; sem novo container para manter                              | Grupo        |
+| 5 Dez | **(2) Janela rolling macro-F1**       | 24 h principal + 6 h secundária                                                                                      | A de 24 h alinha com o scoring do leaderboard e permite comparação direta; a de 6 h reage mais depressa a problemas agudos para alertas internos  | Grupo        |
+| 5 Dez | **(3) CV temporal: nº de folds**      | `TimeSeriesSplit` com 5 folds, test_size 30 dias                                                                     | Feedback do stor; o split único sobrestima/subestima com um fold de sorte; 3 folds dão pouca estabilidade, 7 duplicam o tempo de treino sem ganho    | Grupo        |
+| 5 Dez | **(4) Janela features históricas**    | 30 dias                                                                                                              | 7 dias dá sinal demasiado ruidoso; 90 esborrata sazonalidade mensal; 30 captura efeitos recentes (tempestades, operação do mês) e tem estatística estável | Grupo        |
+| 5 Dez | **(5) Trigger do treino contínuo**    | Só acionado por drift ou degradação de performance, nunca por cron                                                  | **Confirmado pelo enunciado 3C-bónus**: "Implement automated retraining triggered by detected drift or performance degradation"                      | Enunciado    |
+| 5 Dez | **(6) Subgrupos monitorizados**       | Top-10 carriers + top-20 aeroportos + bucket agregado `other`                                                        | Enunciado 3C pede "relevant subgroups" (não todos); 372 aeroportos tornava o Grafana ilegível; os `other` continuam a contar para o F1 global          | Grupo        |
+| 5 Dez | **(7) Formato do relatório**          | LaTeX / Overleaf partilhado, template IEEE                                                                           | O grupo vai editar em paralelo; o Overleaf resolve conflitos de LaTeX melhor que markdown + pandoc; template IEEE é universal para defesa             | Grupo        |
+| 5 Dez | **(8) Destino dos alertas**           | Email para os 4 via Alertmanager                                                                                     | Não exige infra nova (SMTP do DEI ou Gmail); evita Slack (burocracia de criar workspace); fica no histórico do email para evidência                  | Rodrigo      |
+| 5 Dez | **(9) Promoção a production**         | **Automática condicional (Opção C)**: auto se contract tests passam **e** macro-F1 nova > produção + 0,005 **e** nenhum alerta ativo; caso contrário, aprovação manual (GitHub Environment) | Mais pontos na dimensão "CI/CD Automation"; protege contra o caso dúbio (ganhos marginais) e contra promover para dentro de um incêndio; humano só decide quando a máquina não tem confiança | Rodrigo |
+| 5 Dez | **(10) Labels órfãos**                | Persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa                              | O `/labels` tem de devolver 200 sem falhar (requisito do leaderboard); os órfãos continuam úteis para o `dvc_ingest.yml` e treino futuro             | Grupo        |
+| 5 Dez | **(11) Retenção Postgres**            | 90 dias nas tabelas `predictions` e `labels`; exportar para Parquet via DVC antes de truncar                        | Evita crescimento indefinido do disco partilhado com MLflow; o DVC preserva o histórico completo; para 1 mês de projeto nunca dispara mas fica demonstrado | Rodrigo    |
+| 5 Dez | **(12) Trigger de rollback**          | Só manual; procedimento em `docs/runbook.md`; testado na terça 8                                                    | Auto-rollback tem risco de loop (novo modelo mau → antigo também → CT retreina → ...); falsos positivos do alerta podem rebentar produção; humano confirma em 5 min | Grupo |
