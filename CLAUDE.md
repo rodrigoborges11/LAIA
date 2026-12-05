@@ -1,0 +1,108 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+End-to-end MLOps pipeline for predicting the severity of flight arrival delays (three classes: `on_time`, `moderate_delay`, `severe_delay`) using US BTS data from 2022–2023. Team project for a university course; grading emphasises reproducibility, automation, reliability, and monitoring, not predictive performance. The checkpoint (10 Nov 2026) is done and documented in `Plano_ate_ao_Checkpoint_MLOps_v2.md`; the final submission (11 Dec 2026) is planned in `Plano_Final_MLOps_v1.md`. Project spec: `enunciado_mlops_flight_v1_1.md`.
+
+## Common commands
+
+```bash
+# Install deps + hooks
+uv sync --extra dev
+uv run pre-commit install
+
+# Lint + format (same as CI)
+uv run ruff check .
+uv run ruff format .
+
+# All tests
+uv run pytest
+
+# A single test
+uv run pytest tests/serving/test_api.py::test_classify_preserves_order
+
+# Prepare data (needs data/raw/ with BTS monthly CSVs first)
+uv run python scripts/download_data.py           # downloads BTS CSVs to data/raw/
+uv run python scripts/prepare_data.py            # → data/processed/flights.parquet
+uv run python scripts/make_samples.py            # → tests/data/ci_sample.csv + data/processed/dev_sample.parquet
+
+# Train (needs MLFLOW_TRACKING_URI reachable)
+uv run python -m pipeline.train --data data/processed/dev_sample.parquet
+uv run python -m pipeline.train --data data/processed/flights.parquet --register   # also registers in MLflow Registry
+
+# Promote in MLflow Registry
+uv run python model-promotion/promote_model.py --list-aliases
+uv run python model-promotion/promote_model.py --from-alias staging --to-alias production
+
+# Local dev stack (MLflow + API)
+docker compose -f docker-compose.dev.yml up -d --build
+# macOS port 5000 is taken by AirPlay:
+MLFLOW_PORT=5050 docker compose -f docker-compose.dev.yml up -d --build
+
+# Run API outside Docker
+uv run uvicorn serving.app:app --app-dir src --reload
+```
+
+The source layout uses `pythonpath = ["src"]` (see `pyproject.toml`), so imports are `from pipeline.train …`, `from common.metrics …`, `from serving.app …` — never prefix with `src.`.
+
+## Architecture: the "single pipeline" invariant
+
+The whole system hinges on **one sklearn `Pipeline` artifact** that goes end-to-end: raw BTS columns in, delay class out. That same pipeline is what the training script fits, what MLflow registers, and what the serving image loads. This is why:
+
+- `src/pipeline/model.py::build_pipeline` wraps `FunctionTransformer(add_features)` + `LGBMClassifier` into a single pipeline. **Never** apply feature engineering outside this transformer — both training and serving call the pipeline's `predict` and it does the transformation internally.
+- `src/pipeline/features.py::add_features` is the single preprocessing module referenced by both training and serving, imported through the pipeline (not called directly from the API).
+- Categorical columns are declared as `category` dtype so LightGBM remaps unseen categories to missing values at predict time — never-before-seen carriers/airports don't crash the API. There's a test for this in `tests/pipeline/test_baseline.py`.
+- MLflow serialises the pipeline with **skops**, which only loads types in an explicit allowlist. If you add a new transformer or classifier, extend `SKOPS_TRUSTED_TYPES` in `src/pipeline/model.py` with its exact fully-qualified name (no wildcards).
+- The MLflow signature is logged with **float64** sample data, not the Parquet float32, because MLflow refuses to downcast JSON numbers. If a training run fails signature validation when the API calls it, check `pipeline/train.py::api_like`.
+
+## Architecture: data columns, naming and leakage
+
+- Monthly PREZIP CSVs use names like `FlightDate`, `Reporting_Airline`. The BTS field-selection page (and the leaderboard/API) uses `FL_DATE`, `OP_UNIQUE_CARRIER`. `src/pipeline/data.py::COLUMNS` renames at load time. **Always use the BTS/API names downstream.**
+- `make_target` uses `pd.cut(..., right=False)` — intervals are closed on the left. A delay of exactly 15 min is `moderate_delay`, not `on_time`. There's a test for this.
+- Leakage: only columns known before scheduled departure may be used. Full list of forbidden columns in `docs/dados.md` ("Colunas proibidas"). The filtered table drops `CANCELLED`/`DIVERTED` and never keeps `ARR_DELAY` past target construction.
+
+## Architecture: infrastructure topology
+
+Two VMs, both inside the DEI network (not externally reachable):
+
+- **VM1 `rborges-mei` (10.17.0.204, 8 GiB, 100 GiB disk):** MLflow server (Postgres + artifacts, `docker/mlflow/docker-compose.yml`), DVC remote (`ssh://admin@10.17.0.204/home/admin/dvc-store`), self-hosted runner tagged `vm1` (runs training), training data lives in `/data` on-disk. Training image pulls data from DVC, not from the repo.
+- **VM2 `rborges-mei-2` (10.17.0.240, 4 GiB, 30 GiB):** serving container on port 8000 (`ghcr.io/<org>/laia-serving:latest`), self-hosted runner tagged `vm2` (runs deploy).
+
+Workflow chain (`.github/workflows/`):
+- `ci.yml` → lint + pre-commit + pytest on GitHub-hosted runners for each PR/push
+- `train.yml` → on `main` pushes that touch `src/pipeline/**` or any `*.dvc`, or manual; runs on `vm1`; does `dvc pull`, trains, promotes to `staging`
+- `build.yml` → manual; runs on `vm1`; downloads the `@production` model and bakes it into the serving image, pushes to GHCR
+- `deploy.yml` → after `build.yml` succeeds; runs on `vm2`; pulls image and restarts the container
+
+**Branch protection:** PRs need 3 approvals (everyone except the author) and green CI before merge. The repo is private so that PRs don't trigger the self-hosted runner from third-party forks.
+
+## Architecture: the serving side
+
+- `src/serving/app.py` is tiny on purpose — load model at startup, delegate to the single pipeline.
+- `src/serving/model.py::load_model` reads `MODEL_PATH`; if missing or not an MLflow model dir, it returns `DummyModel` (always `on_time`). The `/health` endpoint reports `type(model).__name__` so you can see which one is loaded without SSH'ing in.
+- It uses `mlflow.sklearn.load_model`, not `mlflow.pyfunc`, so the API controls input types rather than being forced to match the logged signature.
+- `src/serving/schemas.py::FlightRecord` uses `ConfigDict(extra="ignore")`: unexpected fields are silently dropped (the leaderboard sends 36 fields; we use ~8). Required fields are kept small to tolerate partial inputs.
+- `FlightRecord.parse_bts_date` accepts both ISO (`"2025-05-15"`) and BTS download format (`"1/1/2023 12:00:00 AM"`). Both are tested.
+- The Docker image bakes the production model into `/app/model` via the `build.yml` step (`scripts/download_model.py`). The serving image boots self-contained — it does **not** need to reach MLflow on VM1 at runtime.
+
+## Architecture: MLflow conventions
+
+- Registered model: `flight-delay-classifier` (env `MLFLOW_MODEL_NAME`)
+- Experiment: `flight-delay-severity`
+- Aliases: `staging` (automatic after training), `production` (manual promotion). **No MLflow Stages** — they're deprecated; we use aliases only.
+- Every run is tagged with `git_commit`, `dvc_version`, `triggered_by`, and `split.val_start` / `split.test_start` (see `common/mlflow_utils.py::log_training_run`).
+- The MLflow server runs with `--serve-artifacts --artifacts-destination /mlflow/artifacts` so remote clients don't try to write artifacts to their local filesystem.
+
+Reference docs: `docs/dados.md` (dataset decisions, leakage rules, baseline results with macro-F1 numbers, feature importances), `docs/mlflow_conventions.md` (naming and promotion evidence flow).
+
+## Data samples
+
+- `tests/data/ci_sample.csv` (1200 flights, 50/month, stratified by class and month with min 5 per class) is committed to the repo — the GitHub-hosted runner cannot reach the VMs. Tests load it; the DummyClassifier reference uses it.
+- `data/processed/dev_sample.parquet` (1 % of flights, ~132 k rows, stratified) is DVC-tracked, not in Git. Used for fast iteration.
+- Full `data/processed/flights.parquet` (~13 M rows) is DVC-tracked; `data/raw.dvc` tracks the monthly CSVs. Run `dvc pull` on VM1 before full training.
+
+## Commits and PRs
+
+Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`). Commit history is graded — keep messages meaningful and reflect the development process, not the LLM prompt. Decisions are logged at the bottom of `Plano_*.md` files with motive; add new entries there instead of only in commit messages.
