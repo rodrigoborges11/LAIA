@@ -67,8 +67,10 @@ The whole system hinges on **one sklearn `Pipeline` artifact** that goes end-to-
 
 Two VMs, both inside the DEI network (not externally reachable):
 
-- **VM1 `rborges-mei` (10.17.0.204, 8 GiB, 100 GiB disk):** MLflow server (Postgres + artifacts, `docker/mlflow/docker-compose.yml`), DVC remote (`ssh://admin@10.17.0.204/home/admin/dvc-store`), self-hosted runner tagged `vm1` (runs training), training data lives in `/data` on-disk. Training image pulls data from DVC, not from the repo.
-- **VM2 `rborges-mei-2` (10.17.0.240, 4 GiB, 30 GiB):** serving container on port 8000 (`ghcr.io/<org>/laia-serving:latest`), self-hosted runner tagged `vm2` (runs deploy).
+- **VM1 `rborges-mei` (10.17.0.204, 8 GiB, 100 GiB disk):** MLflow server (Postgres + artifacts, `docker/mlflow/docker-compose.yml`), DVC remote (`ssh://admin@10.17.0.204/home/admin/dvc-store`), self-hosted runner tagged `vm1` (runs training), training data lives in `/data` on-disk. Training image pulls data from DVC, not from the repo. **Also runs the staging container** (`laia-serving:staging` on port 8001) for pre-production contract tests — staging-as-an-alias isn't enough, we need an actual deployed instance to catch startup bugs before promotion.
+- **VM2 `rborges-mei-2` (10.17.0.240, 4 GiB, 30 GiB):** production serving container on port 8000 (`ghcr.io/<org>/laia-serving:production`), self-hosted runner tagged `vm2` (runs deploy). **Monitoring stack** (Prometheus + Grafana + Alertmanager) also runs here, scraping the API's `/metrics` endpoint.
+
+Beyond MLflow's own tables, the Postgres on VM1 has a `monitoring` schema with two tables used by API and dashboards: `predictions` (one row per flight in a `/classify` batch, including `request_id`, `mode`, prediction, carrier/origin/dest/dep_hour copy for subgroup queries) and `labels` (ground-truth from `/labels` endpoint, same `(request_id, flight_index)` key). A view `prediction_vs_label` joins them. Retention is 90 days; the `dvc_ingest.yml` workflow exports older rows to Parquet via DVC before truncating.
 
 Workflow chain (`.github/workflows/`):
 - `ci.yml` → lint + pre-commit + pytest on GitHub-hosted runners for each PR/push
@@ -86,12 +88,14 @@ Workflow chain (`.github/workflows/`):
 - `src/serving/schemas.py::FlightRecord` uses `ConfigDict(extra="ignore")`: unexpected fields are silently dropped (the leaderboard sends 36 fields; we use ~8). Required fields are kept small to tolerate partial inputs.
 - `FlightRecord.parse_bts_date` accepts both ISO (`"2025-05-15"`) and BTS download format (`"1/1/2023 12:00:00 AM"`). Both are tested.
 - The Docker image bakes the production model into `/app/model` via the `build.yml` step (`scripts/download_model.py`). The serving image boots self-contained — it does **not** need to reach MLflow on VM1 at runtime.
+- **`mode` field is load-bearing.** `ClassifyRequest` carries `mode: "sandbox" | "live"`. Only `live` counts for the rolling macro-F1, drift detection and continuous training triggers; `sandbox` traffic is counted separately for pipeline health, never mixed in. `January 2024 flights come as sandbox` repeatedly and would wreck all monitoring signals if conflated. Grep for `mode == "live"` when adding new metrics.
+- **`POST /labels` endpoint** receives ground-truth outcomes after scoring (minutes for sandbox, hours for live), joined to predictions via `(request_id, flight_index)`. Always returns HTTP 200, even on persistence failure — the leaderboard uses non-200 to mark the endpoint unavailable. Orphan labels (no matching prediction, e.g. after a serving restart) are persisted anyway; the join view handles the mismatch and the `dvc_ingest.yml` workflow still uses them for future training.
 
 ## Architecture: MLflow conventions
 
 - Registered model: `flight-delay-classifier` (env `MLFLOW_MODEL_NAME`)
 - Experiment: `flight-delay-severity`
-- Aliases: `staging` (automatic after training), `production` (manual promotion). **No MLflow Stages** — they're deprecated; we use aliases only.
+- Aliases: `staging` (automatic if quality gate passes: macro-F1 > 0.35, > production - 0.01, F1_severe > 0.15, all CV folds > 0.32), `production` (**auto-conditional** — promoted automatically if the staging container's contract tests pass AND macro-F1 > current production + 0.005 AND no active Prometheus alert on production; otherwise waits for manual approval via GitHub Environment `production`). **No MLflow Stages** — they're deprecated; we use aliases only. Rollback is **always manual** (`promote_model.py --to-alias production --version <prev>` + redeploy); procedure in `docs/runbook.md`.
 - Every run is tagged with `git_commit`, `dvc_version`, `triggered_by`, and `split.val_start` / `split.test_start` (see `common/mlflow_utils.py::log_training_run`).
 - The MLflow server runs with `--serve-artifacts --artifacts-destination /mlflow/artifacts` so remote clients don't try to write artifacts to their local filesystem.
 
