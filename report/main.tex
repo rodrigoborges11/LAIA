@@ -1,0 +1,155 @@
+% ============================================================
+%  LAIA – MLOps Pipeline for Flight Arrival Delay Severity
+%  Technical report (IEEE Conference template)
+%
+%  Source of truth: Overleaf (link in Plano_Final_MLOps_v1.md).
+%  This local copy is a backup and the starting skeleton.
+%
+%  Section owners (also in \section comments below):
+%    1. Dataset and preprocessing            — Alex
+%    2. Model architecture and training      — Alex
+%    3. MLOps pipeline design and impl.      — Rodrigo
+%    4. Monitoring and drift detection       — Rodrigo + Duarte
+%    5. Discussion and reflections           — all (1 paragraph each)
+% ============================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+% --- Packages --------------------------------------------------
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+% Small helper so each owner can mark TODOs that are easy to grep for.
+% Usage: \todo{text} — shows up in red in the PDF.
+\newcommand{\todo}[1]{{\color{red}\textbf{[TODO: #1]}}}
+
+\begin{document}
+
+% --- Title + authors ------------------------------------------
+\title{An End-to-End MLOps Pipeline for Flight Arrival Delay\\Severity Classification}
+
+\author{
+  \IEEEauthorblockN{Alex \todo{last name}}
+  \IEEEauthorblockA{DEI, University of Coimbra\\
+                    \todo{email}}
+  \and
+  \IEEEauthorblockN{Duarte \todo{last name}}
+  \IEEEauthorblockA{DEI, University of Coimbra\\
+                    \todo{email}}
+  \and
+  \IEEEauthorblockN{Tiago \todo{last name}}
+  \IEEEauthorblockA{DEI, University of Coimbra\\
+                    \todo{email}}
+  \and
+  \IEEEauthorblockN{Rodrigo Borges}
+  \IEEEauthorblockA{DEI, University of Coimbra\\
+                    rodmb18@gmail.com}
+}
+
+\maketitle
+
+% --- Abstract -------------------------------------------------
+\begin{abstract}
+\todo{Rodrigo — 150 a 200 palavras. Problema (classificar severidade de
+atrasos de chegada dos voos BTS 2022--2023 em três classes), motivação,
+arquitetura a muito alto nível (API FastAPI + MLflow + CI/CD + monitoring),
+resultado principal (macro-F1 atingido + contraste com baseline), e o
+que é novo neste trabalho (pipeline único end-to-end + promoção
+automática condicional + drift por subgrupo). Escreve-se por último,
+quando tudo o resto estiver fechado.}
+\end{abstract}
+
+\begin{IEEEkeywords}
+MLOps, flight delay prediction, LightGBM, MLflow, drift detection, CI/CD
+\end{IEEEkeywords}
+
+% --- 0. Introduction (ownership: Rodrigo) ---------------------
+\section{Introduction}
+\todo{Rodrigo — 1 página. Contexto (BTS, 2022--2023, classes
+\texttt{on\_time}/\texttt{moderate\_delay}/\texttt{severe\_delay}), o
+critério do enunciado (robustez e automação antes de performance), a
+estrutura do documento (secção a secção).}
+
+% --- 1. Dataset and preprocessing (ownership: Alex) -----------
+\section{Dataset and Preprocessing Steps}
+\label{sec:data}
+% Owner: Alex — expandir docs/dados.md
+\todo{Alex — fonte BTS, filtragem (cancelados/desviados fora), schema,
+renomeação para nomes BTS canónicos, construção do target com
+\texttt{pd.cut(..., right=False)}, regras anti-leakage (colunas
+proibidas), estatísticas por classe, split treino/val/teste.}
+
+% --- 2. Model architecture and training (ownership: Alex) -----
+\section{Model Architecture and Training Strategy}
+\label{sec:model}
+% Owner: Alex
+\todo{Alex — pipeline único sklearn (FunctionTransformer(add\_features) +
+LGBMClassifier), categóricas nativas do LightGBM (OOV robusto),
+features históricas por janela de 30 dias, time-series cross-validation
+(5 folds, test\_size 30 dias), hiperparâmetros escolhidos no CV,
+baseline vs modelo final, F1 por classe, matriz de confusão.}
+
+% --- 3. MLOps pipeline (ownership: Rodrigo) -------------------
+\section{MLOps Pipeline Design and Implementation}
+\label{sec:mlops}
+% Owner: Rodrigo
+\todo{Rodrigo — topologia das VMs (VM1 MLflow + staging + DVC remote,
+VM2 produção + monitoring), workflows GitHub Actions (ci, images,
+train, build, deploy), CI com build das duas imagens antes do treino,
+treino dentro da imagem (reprodutibilidade), MLflow Registry com
+aliases staging/production, quality gate automático, promoção
+automática condicional (decisão 9), DVC como remote na VM1 e ingestão
+automática de labels.}
+
+% --- 4. Monitoring and drift (ownership: Rodrigo + Duarte) ----
+\section{Monitoring and Drift Detection Approach}
+\label{sec:monitor}
+% Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
+\todo{Rodrigo/Duarte — Prometheus + Grafana na VM2, /metrics da API,
+métricas por subgrupo (top-10 carriers + top-20 aeroportos + bucket
+"other", decisão 6), rolling macro-F1 24h (principal) + 6h (secundária),
+PSI para numéricas e Chi\textsuperscript{2} para categóricas, alertas
+no Grafana (performance, drift, latência, erros, subgrupo),
+continuous training acionado por drift/degradação (decisão 5),
+rollback manual documentado em runbook (decisão 12).}
+
+% --- 5. Discussion and reflections (ownership: all) -----------
+\section{Discussion of Results and Reflections}
+\label{sec:discussion}
+% 1 paragraph per person. Max 2 pages total.
+
+\subsection{\todo{Alex}}
+\todo{Alex — 1 parágrafo: desafios na preparação dos dados e na
+construção do modelo, o que correu bem, o que farias diferente.}
+
+\subsection{\todo{Duarte}}
+\todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
+nas métricas por subgrupo.}
+
+\subsection{\todo{Tiago}}
+\todo{Tiago — 1 parágrafo: desafios no \texttt{/labels} e na integração
+com o leaderboard, decisões sobre sandbox vs live.}
+
+\subsection{Rodrigo Borges}
+\todo{Rodrigo — 1 parágrafo: desafios na CI de imagens, no staging
+deployado, na monitorização e no DVC no CI/CD.}
+
+% --- 6. Conclusion (ownership: Rodrigo) -----------------------
+\section{Conclusion}
+\todo{Rodrigo — meia página. O que foi entregue, limitações conhecidas
+(as do Plano B), próximos passos se tivéssemos mais tempo.}
+
+% --- Bibliography ---------------------------------------------
+\bibliographystyle{IEEEtran}
+% References go in references.bib. Add BTS dataset page, MLflow, DVC,
+% Grafana, LightGBM paper, PSI reference, etc.
+\bibliography{references}
+
+\end{document}

@@ -10,13 +10,19 @@ on:
   workflow_dispatch:
     inputs:
       data:
-        description: "Parquet de treino"
+        description: "Parquet de treino (relativo à raiz do repo)"
         default: "data/processed/flights.parquet"
         required: false
       promote_to_staging:
         description: "Promover para staging após treino"
         type: boolean
         default: true
+
+env:
+  TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+  # MLflow corre nesta mesma VM; evita hardcoded IP (mudou uma vez em 6 dez)
+  MLFLOW_TRACKING_URI: http://localhost:5000
+  DATA_PATH: ${{ inputs.data || 'data/processed/flights.parquet' }}
 
 jobs:
   train:
@@ -25,35 +31,51 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: astral-sh/setup-uv@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
-          python-version: "3.12"
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install dependencies
-        run: uv sync
+      - name: Pull training image
+        run: docker pull "$TRAINING_IMAGE"
 
-      - name: Configure DVC local remote
-        run: uv run dvc remote modify --local vm1 url /home/admin/dvc-store
-
-      - name: Pull data
-        run: uv run dvc pull data/processed/flights.parquet
-
-      - name: Train and register
+      - name: Pull data with DVC (inside training image)
         run: |
-          uv run python -m pipeline.train \
-            --data ${{ inputs.data || 'data/processed/flights.parquet' }} \
+          docker run --rm \
+            -v "$PWD:/repo" -w /repo \
+            -v /home/admin/dvc-store:/home/admin/dvc-store:ro \
+            --entrypoint /bin/bash \
+            "$TRAINING_IMAGE" \
+            -c "dvc remote modify --local vm1 url /home/admin/dvc-store && dvc pull $DATA_PATH"
+
+      - name: Train and register (inside training image)
+        run: |
+          docker run --rm \
+            -v "$PWD:/repo" -w /repo \
+            --network host \
+            -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+            "$TRAINING_IMAGE" \
+            --data "$DATA_PATH" \
             --register
 
-      - name: Promote to staging
+      - name: Promote to staging (inside training image)
         if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
         run: |
-          VERSION=$(uv run python -c "
-          import mlflow
-          client = mlflow.MlflowClient('http://10.17.0.204:5000')
-          versions = client.search_model_versions(\"name='flight-delay-classifier'\")
-          print(max(int(v.version) for v in versions))
-          ")
-          uv run python model-promotion/promote_model.py \
-            --to-alias staging \
-            --version "$VERSION" \
-            --model-name flight-delay-classifier
+          cat > /tmp/promote.sh <<'EOF'
+          set -e
+          cd /repo
+          VERSION=$(python -c "import mlflow; c=mlflow.MlflowClient(); print(max(int(v.version) for v in c.search_model_versions(\"name='flight-delay-classifier'\")))")
+          echo "Promoting version $VERSION to staging"
+          python model-promotion/promote_model.py \
+            --to-alias staging --version "$VERSION" --model-name flight-delay-classifier
+          EOF
+          docker run --rm \
+            -v "$PWD:/repo" \
+            -v /tmp/promote.sh:/tmp/promote.sh:ro \
+            --network host \
+            -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+            --entrypoint /bin/bash \
+            "$TRAINING_IMAGE" \
+            /tmp/promote.sh
