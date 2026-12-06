@@ -10,7 +10,7 @@ Nov 3, 2026 · @alexandre · revisto a 8 Nov 2026
 
 ## Urgente: hoje (sexta, 6)
 
-- [X] VMs criadas: VM1 = `rborges-mei` (`10.17.0.204`; 4 vCPUs, 8 GiB, 100 GiB) e VM2 = `rborges-mei-2` (`10.17.0.240`; 4 vCPUs, 4 GiB, 30 GiB)
+- [X] VMs criadas: VM1 = `rborges-mei` (`10.17.0.236`; 4 vCPUs, 8 GiB, 100 GiB) e VM2 = `rborges-mei-2` (`10.17.0.240`; 4 vCPUs, 4 GiB, 30 GiB)
 - [X] Questões urgentes fechadas em equipa (ver log de decisões)
 - [X] Criar um repositório novo no GitHub (privado) e dar acesso aos 4 · **Rodrigo**
 - [X] Pedir IP estático para as duas VMs · **Rodrigo**
@@ -174,7 +174,7 @@ O Alex está no caminho crítico: para o checkpoint, mais vale um modelo simples
 - [X] Partilhar com o grupo os recursos e os IPs das VMs
 - [X] VM1: ver com `lsblk` como estão os 100 GiB e criar a pasta dos dados (`/data`)
 - [X] VM1: realocar disco — estender LVM de 28 GiB para 98 GiB (`growpart` + `pvresize` + `lvextend` + `resize2fs`)
-- [X] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar · remote ssh://admin@10.17.0.204/home/admin/dvc-store; data/raw.dvc + data/processed/flights.parquet.dvc commitados; 10 Nov
+- [X] DVC: `dvc init`, remote na VM1, cache com links em vez de cópias, e versionar os dados e a amostra de desenvolvimento que o Alex passar · remote ssh://admin@10.17.0.236/home/admin/dvc-store; data/raw.dvc + data/processed/flights.parquet.dvc commitados; 10 Nov
 - [X] Runners self-hosted nas duas VMs, com as etiquetas `vm1` e `vm2` e instalados como serviço
 - [X] Guardar credenciais e URLs como GitHub Secrets
 - [X] Configurar o GitHub Container Registry e o acesso da VM2 para descarregar as imagens

@@ -72,7 +72,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 
 - Modelo baseline LightGBM: macro-F1 0,380 na validação jan-jun 2023 (referência 0,292)
 - Pipeline único (pré-processamento + modelo) registado no MLflow com aliases `staging` e `production`
-- MLflow + Postgres na VM1 (`10.17.0.204:5000`) com proxy de artefactos
+- MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8000`)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
 - Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` → `deploy.yml`
@@ -141,6 +141,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - [ ] Retreinar o modelo final com 2022 + jan-jun 2023 usando a melhor configuração do CV; validar no teste jul-dez 2023 **uma única vez**, e só depois retreinar com 2022+2023 completo para o modelo que vai para o Registry
 - [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte) e o `lookup_tables.pkl` como artefacto
+- [ ] **Métricas com nomes exactos (contrato com o gate do Duarte, decisão 9 revista 6 dez)**: `test_macro_f1`, `test_f1_severe_delay` (avaliadas uma vez no test set jul-dez 2023 antes do retreino final), `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std`. Sem estes nomes exactos o gate rebenta.
 - [ ] Pedir ao Duarte para promover a `staging`
 
 **Terça 8**
@@ -159,11 +160,11 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Sábado 5**
 
 - [ ] Adicionar `accuracy` como métrica no treino (a par do macro-F1, F1 por classe, matriz de confusão) · útil para o leaderboard que também mostra accuracy
-- [ ] Preparar o **quality gate** `[fb]`: script `src/quality_gate.py` que recebe `run_id` e devolve:
-  - `macro_f1 > 0,35` (mínimo absoluto, acima da referência 0,29)
-  - `macro_f1 > current_production_macro_f1 - 0,01` (não piora mais de 1 ponto)
-  - `f1_severe > 0,15` (classe mais rara não se desmancha)
-  - Em cada CV fold, nenhum tem macro-F1 abaixo de 0,32 (estabilidade temporal)
+- [ ] Preparar o **quality gate** `[fb]`: script `src/quality_gate.py` que recebe `run_id` e devolve (**nomes de métricas revistos 6 dez** para os que o Alex loga com `--eval-test`):
+  - `test_macro_f1 > 0,35` (mínimo absoluto, acima da referência 0,29; teste jul-dez 2023 avaliado uma vez antes do retreino final)
+  - `test_macro_f1 > current_production_test_macro_f1 - 0,01` (não piora mais de 1 ponto no mesmo test set)
+  - `test_f1_severe_delay > 0,15` (classe mais rara não se desmancha)
+  - Em cada CV fold (`cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`), nenhum abaixo de 0,32 (estabilidade temporal)
 - [ ] Integrar no `train.yml`: só promove a `staging` se o gate passar; caso contrário, falha o job com mensagem clara
 - [ ] Esquema no Postgres para `predictions` e `labels` (ver decisão a fechar; proposta: schema `monitoring` no mesmo Postgres do MLflow)
 
@@ -193,7 +194,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Sábado 5**
 
 - [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK`; `/labels` ainda a dar erro até ser implementado — ok
-- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard. **Labels órfãos (decisão 10)**: se o `request_id` não tem predição correspondente em `monitoring.predictions` (ex.: reiniciámos a API entretanto), persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa, e os labels órfãos continuam úteis para o `dvc_ingest.yml` e para o treino futuro
+- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard. **Labels órfãos (decisão 10)**: se o `request_id` não tem predição correspondente em `monitoring.predictions` (ex.: reiniciámos a API entretanto), persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa, e os labels órfãos continuam úteis para o `dvc_ingest.yml` e para o treino futuro. **Pré-requisito (decisão 9 revista 6 dez)**: a persistência dos labels `mode='live'` é o que vai permitir ao gate migrar de `test_macro_f1` para `rolling_f1_live_24h`; quanto mais cedo os dados forem fluindo, mais cedo temos sinal real para a comparação de promoção.
 - [ ] Extender `ClassifyRequest` para aceitar `mode: Literal["sandbox", "live"]` (obrigatório conforme o email) e `request_id`
 
 **Domingo 6**
@@ -225,10 +226,10 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] **Refactor da CI `[fb]`**: novo workflow `images.yml` que em cada PR para `main` faz, em paralelo, build de `docker/training.Dockerfile` e `docker/serving.Dockerfile`, cada um com cache do uv por `uv.lock`; push para GHCR com tags `:pr-<num>` e `:sha-<short>`
-- [ ] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving
-- [ ] Workflow `train.yml` refactor: em vez de `uv sync` + `python -m pipeline.train`, faz `docker pull ghcr.io/.../laia-training:latest` e corre `docker run --rm -v $DATA:/app/data --network host ghcr.io/.../laia-training:latest --data /app/data/processed/flights.parquet --register`. **Explicar no PR:** o runner só precisa de Docker, não de uv; reprodutibilidade fica fixada pela imagem
-- [ ] Apagar `scripts/smoke_test_training.sh` e `scripts/smoke_test_serving.sh` do caminho crítico — ficam úteis para dev local mas o CI deixa de depender deles
+- [x] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
+- [x] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
+- [x] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
+- [x] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
 - [x] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
 
 **Domingo 6**
@@ -241,8 +242,9 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - `/classify` com CI sample (1200 voos) devolve 1200 classificações em menos de 30 s
     - Latência média < 100 ms por voo em lotes de 100
     - Nenhum erro 5xx em 1000 pedidos mal formatados (robustez)
-    - Macro-F1 no CI sample ≥ 0,32 (sanity check em dados conhecidos)
-  - **Promoção automática condicional (decisão 9)**: se os contract tests passam **e** `macro-F1_staging > macro-F1_production + 0,005` **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
+    - As 3 classes aparecem na saída (não está a degenerar para uma só)
+    - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
+  - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
 - [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest`
 
 **Segunda 7**
@@ -407,3 +409,4 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 5 Dez | **(11) Retenção Postgres**            | 90 dias nas tabelas `predictions` e `labels`; exportar para Parquet via DVC antes de truncar                        | Evita crescimento indefinido do disco partilhado com MLflow; o DVC preserva o histórico completo; para 1 mês de projeto nunca dispara mas fica demonstrado | Rodrigo    |
 | 5 Dez | **(12) Trigger de rollback**          | Só manual; procedimento em `docs/runbook.md`; testado na terça 8                                                    | Auto-rollback tem risco de loop (novo modelo mau → antigo também → CT retreina → ...); falsos positivos do alerta podem rebentar produção; humano confirma em 5 min | Grupo |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
+| 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |

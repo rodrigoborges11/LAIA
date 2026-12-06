@@ -67,16 +67,18 @@ The whole system hinges on **one sklearn `Pipeline` artifact** that goes end-to-
 
 Two VMs, both inside the DEI network (not externally reachable):
 
-- **VM1 `rborges-mei` (10.17.0.204, 8 GiB, 100 GiB disk):** MLflow server (Postgres + artifacts, `docker/mlflow/docker-compose.yml`), DVC remote (`ssh://admin@10.17.0.204/home/admin/dvc-store`), self-hosted runner tagged `vm1` (runs training), training data lives in `/data` on-disk. Training image pulls data from DVC, not from the repo. **Also runs the staging container** (`laia-serving:staging` on port 8001) for pre-production contract tests — staging-as-an-alias isn't enough, we need an actual deployed instance to catch startup bugs before promotion.
+- **VM1 `rborges-mei` (10.17.0.236, 8 GiB, 100 GiB disk):** MLflow server (Postgres + artifacts, `docker/mlflow/docker-compose.yml`), DVC remote (`ssh://admin@10.17.0.236/home/admin/dvc-store`), self-hosted runner tagged `vm1` (runs training), training data lives in `/data` on-disk. Training image pulls data from DVC, not from the repo. **Also runs the staging container** (`laia-serving:staging` on port 8001) for pre-production contract tests — staging-as-an-alias isn't enough, we need an actual deployed instance to catch startup bugs before promotion.
 - **VM2 `rborges-mei-2` (10.17.0.240, 4 GiB, 30 GiB):** production serving container on port 8000 (`ghcr.io/<org>/laia-serving:production`), self-hosted runner tagged `vm2` (runs deploy). **Monitoring stack** (Prometheus + Grafana + Alertmanager) also runs here, scraping the API's `/metrics` endpoint.
 
 Beyond MLflow's own tables, the Postgres on VM1 has a `monitoring` schema with two tables used by API and dashboards: `predictions` (one row per flight in a `/classify` batch, including `request_id`, `mode`, prediction, carrier/origin/dest/dep_hour copy for subgroup queries) and `labels` (ground-truth from `/labels` endpoint, same `(request_id, flight_index)` key). A view `prediction_vs_label` joins them. Retention is 90 days; the `dvc_ingest.yml` workflow exports older rows to Parquet via DVC before truncating.
 
 Workflow chain (`.github/workflows/`):
 - `ci.yml` → lint + pre-commit + pytest on GitHub-hosted runners for each PR/push
-- `train.yml` → on `main` pushes that touch `src/pipeline/**` or any `*.dvc`, or manual; runs on `vm1`; does `dvc pull`, trains, promotes to `staging`
+- `images.yml` → on PR to `main` and push to `main` (paths-filtered on Dockerfiles, deps and `src/**`); builds `laia-training` and `laia-serving` in parallel on `ubuntu-latest`, pushes to GHCR with `:sha-<short>` + `:pr-<num>` (PR) or `:latest` (training) / `:base` (serving) on main. buildx cache per-image via GHA. Replaces the old pattern where training/serving were built on the runner itself (feedback from stor).
+- `train.yml` → on `main` pushes that touch `src/pipeline/**` or any `*.dvc`, or manual; runs on `vm1`; pulls `laia-training:latest` and runs `dvc pull` + training + staging promotion **all inside the training image**. Runner only needs Docker (no uv/Python). `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` so the hardcoded VM1 IP never appears here.
 - `build.yml` → manual; runs on `vm1`; downloads the `@production` model and bakes it into the serving image, pushes to GHCR
 - `deploy.yml` → after `build.yml` succeeds; runs on `vm2`; pulls image and restarts the container
+- `scripts/smoke_test_{training,serving}.sh` are **dev-local only**, not invoked by any workflow.
 
 **Branch protection:** PRs need 3 approvals (everyone except the author) and green CI before merge. The repo is private so that PRs don't trigger the self-hosted runner from third-party forks.
 

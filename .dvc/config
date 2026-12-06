@@ -1,4 +1,4 @@
 [core]
     remote = vm1
 ['remote "vm1"']
-    url = ssh://admin@10.17.0.204/home/admin/dvc-store
+    url = ssh://admin@10.17.0.236/home/admin/dvc-store

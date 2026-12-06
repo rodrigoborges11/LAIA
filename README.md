@@ -52,7 +52,7 @@ uv run pytest
 Copiar `.env.example` para `.env` e preencher:
 
 ```
-MLFLOW_TRACKING_URI=http://10.17.0.204:5000
+MLFLOW_TRACKING_URI=http://10.17.0.236:5000
 MLFLOW_EXPERIMENT_NAME=flight-delay-severity
 MLFLOW_MODEL_NAME=flight-delay-classifier
 FROM_ALIAS=staging
@@ -86,6 +86,6 @@ Ao terminar, confirma no output do script que `artifact_location` deixou de apon
 
 | Componente | Localização |
 |---|---|
-| MLflow + dados | VM1 `rborges-mei` (`10.17.0.204`) |
+| MLflow + dados | VM1 `rborges-mei` (`10.17.0.236`) |
 | API de inferência | VM2 `rborges-mei-2` (`10.17.0.240`) |
 | CI/CD | GitHub Actions (runners self-hosted nas VMs) |
