@@ -13,7 +13,7 @@ from pathlib import Path
 
 import mlflow
 
-DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
+DEFAULT_TRACKING_URI = "http://10.17.0.236:5000"
 
 
 def parse_args(argv=None) -> argparse.Namespace:
