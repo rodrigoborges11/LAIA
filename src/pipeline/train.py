@@ -2,6 +2,7 @@
 
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
+uv run python -m pipeline.train --experiment feature_ablation --drop DAY_OF_MONTH
 """
 
 import argparse
@@ -13,7 +14,7 @@ import pandas as pd
 from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
 from pipeline.data import temporal_split
-from pipeline.features import CATEGORICAL, INPUT_COLUMNS
+from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
 
@@ -27,6 +28,18 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--val-start", default="2023-01-01")
     p.add_argument("--test-start", default="2023-07-01")
     p.add_argument("--register", action="store_true", help="regista no registry")
+    p.add_argument(
+        "--drop",
+        nargs="+",
+        default=[],
+        choices=CATEGORICAL + NUMERIC,
+        help="features a tirar (ablação), ex.: --drop DAY_OF_MONTH",
+    )
+    p.add_argument(
+        "--experiment",
+        default="baseline",
+        help="nome da comparação, para filtrar no MLflow (params.experiment)",
+    )
     return p.parse_args(argv)
 
 
@@ -61,7 +74,7 @@ def main(argv=None) -> None:
             "learning_rate": args.learning_rate,
             "num_leaves": args.num_leaves,
         }
-    model = build_pipeline(args.model, **params)
+    model = build_pipeline(args.model, drop=args.drop, **params)
 
     start = time.perf_counter()
     model.fit(train[INPUT_COLUMNS], train["target"].astype(str))
@@ -78,6 +91,9 @@ def main(argv=None) -> None:
             "model": args.model,
             "data": args.data,
             "features": ",".join(INPUT_COLUMNS),
+            "drop": ",".join(args.drop) or "none",
+            # A param, not a tag: log_training_run (common/) takes no extra tags.
+            "experiment": args.experiment,
             "n_train": len(train),
             "n_val": len(val),
             **params,
