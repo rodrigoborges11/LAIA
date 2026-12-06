@@ -6,7 +6,7 @@
 * Aliases de Promoção: staging e production
 
 ## Dicionário de Variáveis
-* MLFLOW_TRACKING_URI: http://10.17.0.204:5000 (aponta para a VM1)
+* MLFLOW_TRACKING_URI: http://10.17.0.236:5000 (aponta para a VM1)
 * MLFLOW_EXPERIMENT_NAME: flight-delay-severity
 * MLFLOW_MODEL_NAME: flight-delay-classifier (suporta também MODEL_NAME)
 * FROM_ALIAS: Alias de origem no Model Registry (ex: commit-sha ou staging)

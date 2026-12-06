@@ -5,7 +5,7 @@ import mlflow
 import mlflow.sklearn  # mlflow.sklearn is lazy; import the real module
 from mlflow.models import infer_signature
 
-DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
+DEFAULT_TRACKING_URI = "http://10.17.0.236:5000"
 
 
 def _lightgbm_trusted_types() -> list[str]:
