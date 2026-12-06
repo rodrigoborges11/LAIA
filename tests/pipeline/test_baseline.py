@@ -7,7 +7,7 @@ import skops.io
 from pipeline.data import CLASSES
 from pipeline.features import INPUT_COLUMNS
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
-from pipeline.train import api_like
+from pipeline.train import api_like, dvc_version
 
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
@@ -53,6 +53,15 @@ def test_signature_sample_uses_json_number_types():
     df = pd.read_csv(CI_SAMPLE, parse_dates=["FL_DATE"])[INPUT_COLUMNS]
     x = api_like(df.astype({"DISTANCE": "float32"}))  # Parquet stores float32
     assert x.select_dtypes("number").dtypes.eq("float64").all()
+
+
+def test_dvc_version_reads_md5_from_pointer(tmp_path):
+    data = tmp_path / "flights.parquet"
+    (tmp_path / "flights.parquet.dvc").write_text(
+        "outs:\n- md5: 07f5912dd375fc510061ee8b1140a5f8\n  path: flights.parquet\n"
+    )
+    assert dvc_version(str(data)) == "07f5912dd375fc510061ee8b1140a5f8"
+    assert dvc_version(str(tmp_path / "dev_sample.parquet")) is None
 
 
 def test_dummy_predicts_most_frequent_class():

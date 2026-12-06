@@ -6,8 +6,10 @@ uv run python -m pipeline.train --experiment feature_ablation --drop DAY_OF_MONT
 """
 
 import argparse
+import re
 import subprocess
 import time
+from pathlib import Path
 
 import pandas as pd
 
@@ -51,6 +53,19 @@ def git_sha() -> str | None:
         return out.stdout.strip() or None
     except OSError:  # no git in the image (Docker)
         return None
+
+
+def dvc_version(data: str) -> str | None:
+    """md5 that DVC recorded for the data file, or None if it isn't DVC-tracked.
+
+    It is the version in the .dvc pointer: a local file changed without
+    `dvc add` would not match it.
+    """
+    pointer = Path(f"{data}.dvc")
+    if not pointer.exists():  # e.g. dev_sample.parquet
+        return None
+    match = re.search(r"md5: (\w+)", pointer.read_text())
+    return match.group(1) if match else None
 
 
 def api_like(x: pd.DataFrame) -> pd.DataFrame:
@@ -103,6 +118,7 @@ def main(argv=None) -> None:
         x_sample=sample,
         y_sample=model.predict(sample),
         git_sha=git_sha(),
+        dvc_data_version=dvc_version(args.data),
         split_info={"val_start": args.val_start, "test_start": args.test_start},
         register_model=args.register,
         skops_trusted_types=SKOPS_TRUSTED_TYPES,
