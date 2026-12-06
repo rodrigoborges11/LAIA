@@ -229,7 +229,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 - [ ] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving
 - [ ] Workflow `train.yml` refactor: em vez de `uv sync` + `python -m pipeline.train`, faz `docker pull ghcr.io/.../laia-training:latest` e corre `docker run --rm -v $DATA:/app/data --network host ghcr.io/.../laia-training:latest --data /app/data/processed/flights.parquet --register`. **Explicar no PR:** o runner só precisa de Docker, não de uv; reprodutibilidade fica fixada pela imagem
 - [ ] Apagar `scripts/smoke_test_training.sh` e `scripts/smoke_test_serving.sh` do caminho crítico — ficam úteis para dev local mas o CI deixa de depender deles
-- [ ] **Criar Overleaf partilhado** (decisão 7): template IEEE, estrutura das 5 secções do enunciado pré-criada, link partilhado com os 4 para irem escrevendo em paralelo à medida que acabam a parte técnica
+- [x] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
 
 **Domingo 6**
 
@@ -281,7 +281,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ### Transversais (todos, quinta 10)
 
-- [ ] **Overleaf criado por Rodrigo em sábado** (decisão 7, LaTeX partilhado) com template IEEE ou ACM; link partilhado com os 4; estrutura das 5 secções pré-criada para cada um escrever a sua
+- [x] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
 - [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
 - [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
 - [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
@@ -355,7 +355,7 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 - Features históricas com janela de 30 dias (4)
 - CT acionado por drift/degradação, nunca por cron — **confirmado pelo enunciado 3C** (5)
 - Subgrupos: top-10 carriers + top-20 aeroportos + bucket agregado "outros" (6)
-- Relatório em **LaTeX / Overleaf partilhado** (7)
+- Relatório em **LaTeX no repo (`report/main.tex`), fluxo Git; Overleaf só como preview pessoal do Rodrigo** (7, ajustada 6 dez)
 - Alertas por email para os 4 (8)
 - Promoção a production: **automática condicional** — Opção C: automático se gate passa **e** macro-F1 nova > produção + 0,005 **e** staging contract tests passam **e** nenhum alerta ativo em produção; caso contrário, aprovação manual (9)
 - `/labels` para `request_id` órfão: persiste à mesma, nunca bloquear 200 OK (10)
@@ -406,3 +406,4 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 5 Dez | **(10) Labels órfãos**                | Persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa                              | O `/labels` tem de devolver 200 sem falhar (requisito do leaderboard); os órfãos continuam úteis para o `dvc_ingest.yml` e treino futuro             | Grupo        |
 | 5 Dez | **(11) Retenção Postgres**            | 90 dias nas tabelas `predictions` e `labels`; exportar para Parquet via DVC antes de truncar                        | Evita crescimento indefinido do disco partilhado com MLflow; o DVC preserva o histórico completo; para 1 mês de projeto nunca dispara mas fica demonstrado | Rodrigo    |
 | 5 Dez | **(12) Trigger de rollback**          | Só manual; procedimento em `docs/runbook.md`; testado na terça 8                                                    | Auto-rollback tem risco de loop (novo modelo mau → antigo também → CT retreina → ...); falsos positivos do alerta podem rebentar produção; humano confirma em 5 min | Grupo |
+| 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
