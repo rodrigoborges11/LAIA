@@ -3,6 +3,7 @@
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
 uv run python -m pipeline.train --experiment feature_ablation --drop DAY_OF_MONTH
+uv run python -m pipeline.train --cv
 """
 
 import argparse
@@ -15,6 +16,7 @@ import pandas as pd
 
 from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
+from pipeline.cv import cross_validate
 from pipeline.data import temporal_split
 from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
@@ -41,6 +43,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--experiment",
         default="baseline",
         help="nome da comparação, para filtrar no MLflow (params.experiment)",
+    )
+    p.add_argument(
+        "--cv",
+        action="store_true",
+        help="CV temporal: 5 folds de 30 dias antes de --test-start (métricas cv_*)",
     )
     return p.parse_args(argv)
 
@@ -98,6 +105,10 @@ def main(argv=None) -> None:
     y_pred = model.predict(val[INPUT_COLUMNS])
     metrics, figure = compute_classification_metrics(val["target"].astype(str), y_pred)
     metrics["fit_seconds"] = fit_seconds
+    if args.cv:
+        metrics |= cross_validate(
+            df, args.model, drop=args.drop, end=args.test_start, **params
+        )
 
     sample = api_like(val[INPUT_COLUMNS].head(100))
     run_id = log_training_run(
@@ -111,6 +122,7 @@ def main(argv=None) -> None:
             "experiment": args.experiment,
             "n_train": len(train),
             "n_val": len(val),
+            "cv": args.cv,
             **params,
         },
         metrics=metrics,
