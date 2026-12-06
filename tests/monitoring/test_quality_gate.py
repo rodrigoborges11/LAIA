@@ -1,0 +1,208 @@
+"""Tests for quality gate logic (unit tests without MLflow)."""
+
+from unittest.mock import MagicMock
+
+from monitoring.quality_gate import (
+    ABSOLUTE_MIN,
+    CV_MIN,
+    REGRESSION_TOLERANCE,
+    SEVERE_MIN,
+    evaluate_gate,
+    get_cv_fold_metrics,
+)
+
+
+class MockRun:
+    def __init__(self, metrics: dict):
+        self.data = MagicMock()
+        self.data.metrics = metrics
+
+
+class MockClient:
+    def __init__(self, runs: dict, versions: list):
+        self._runs = runs
+        self._versions = versions
+
+    def get_run(self, run_id: str):
+        return self._runs.get(run_id)
+
+    def get_model_version_by_alias(self, model_name: str, alias: str):
+        if alias == "production":
+            return MagicMock(version="1", run_id="prod_run")
+        if alias == "staging":
+            return MagicMock(version="2", run_id="staging_run")
+        raise Exception(f"Alias {alias} not found")
+
+    def search_model_versions(self, filter_string: str):
+        return self._versions
+
+
+def test_evaluate_gate_passes_all_checks():
+    """All checks pass with good metrics and CV folds."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.38,
+            "f1_severe_delay": 0.20,
+            "cv_fold_0_macro_f1": 0.35,
+            "cv_fold_1_macro_f1": 0.36,
+            "cv_fold_2_macro_f1": 0.34,
+        }
+    )
+    mock_prod_run = MockRun({"macro_f1": 0.37})
+    mock_versions = [
+        MagicMock(version="1", run_id="prod_run"),
+        MagicMock(version="2", run_id="test_run"),
+    ]
+    client = MockClient(
+        {"test_run": mock_run, "prod_run": mock_prod_run}, mock_versions
+    )
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    assert result.checks["absolute_min"][0] is True
+    assert result.checks["no_regression"][0] is True
+    assert result.checks["severe_min"][0] is True
+    assert result.checks["cv_stability"][0] is True
+
+
+def test_evaluate_gate_fails_absolute_min():
+    """Fails when macro_f1 below absolute minimum."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.30,  # Below 0.35
+            "f1_severe_delay": 0.20,
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is False
+    assert result.checks["absolute_min"][0] is False
+    assert "0.3000" in result.checks["absolute_min"][1]
+
+
+def test_evaluate_gate_fails_severe_min():
+    """Fails when severe class F1 too low."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.38,
+            "f1_severe_delay": 0.10,  # Below 0.15
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is False
+    assert result.checks["severe_min"][0] is False
+
+
+def test_evaluate_gate_fails_regression():
+    """Fails when macro_f1 regresses vs production."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.35,  # production is 0.37, so 0.35 < 0.37 - 0.01 = 0.36
+            "f1_severe_delay": 0.20,
+        }
+    )
+    mock_prod_run = MockRun({"macro_f1": 0.37})
+    mock_versions = [
+        MagicMock(version="1", run_id="prod_run"),
+        MagicMock(version="2", run_id="test_run"),
+    ]
+    client = MockClient(
+        {"test_run": mock_run, "prod_run": mock_prod_run}, mock_versions
+    )
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is False
+    assert result.checks["no_regression"][0] is False
+
+
+def test_evaluate_gate_fails_cv_stability():
+    """Fails when a CV fold is below minimum."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.38,
+            "f1_severe_delay": 0.20,
+            "cv_fold_0_macro_f1": 0.35,
+            "cv_fold_1_macro_f1": 0.30,  # Below 0.32
+            "cv_fold_2_macro_f1": 0.36,
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is False
+    assert result.checks["cv_stability"][0] is False
+
+
+def test_evaluate_gate_no_production_model():
+    """Passes regression check when no production model exists."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.38,
+            "f1_severe_delay": 0.20,
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    assert result.checks["no_regression"][0] is True
+    assert "skipping" in result.checks["no_regression"][1].lower()
+
+
+def test_evaluate_gate_no_cv_folds():
+    """Passes CV stability check when no CV folds logged."""
+    run_id = "test_run"
+    mock_run = MockRun(
+        {
+            "macro_f1": 0.38,
+            "f1_severe_delay": 0.20,
+            # No cv_fold_* metrics
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    assert result.checks["cv_stability"][0] is True
+    assert "skipping" in result.checks["cv_stability"][1].lower()
+
+
+def test_get_cv_fold_metrics():
+    """Extract CV fold metrics correctly."""
+    mock_run = MockRun(
+        {
+            "cv_fold_0_macro_f1": 0.35,
+            "cv_fold_1_macro_f1": 0.36,
+            "cv_fold_2_macro_f1": 0.34,
+            "macro_f1": 0.38,
+        }
+    )
+    client = MockClient({"test_run": mock_run}, [])
+
+    folds = get_cv_fold_metrics("test_run", client)
+
+    assert folds == [0.34, 0.35, 0.36]  # Sorted
+
+
+def test_threshold_constants():
+    """Verify threshold constants match plan."""
+    assert ABSOLUTE_MIN == 0.35
+    assert REGRESSION_TOLERANCE == 0.01
+    assert SEVERE_MIN == 0.15
+    assert CV_MIN == 0.32
