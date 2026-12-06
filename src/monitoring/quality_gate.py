@@ -65,6 +65,51 @@ def get_current_production_macro_f1(
         return None
 
 
+def _get_primary_macro_f1(metrics: dict[str, float]) -> tuple[float, str]:
+    """Get the primary macro-F1 for evaluation.
+
+    Uses test_macro_f1 for final model runs (trained on 2022+2023,
+    evaluated on test jul-dec 2023), falls back to macro_f1 for regular
+    runs with validation (jan-jun 2023). Returns (value, metric_name).
+    """
+    if "test_macro_f1" in metrics:
+        return metrics["test_macro_f1"], "test_macro_f1"
+    return metrics.get("macro_f1", 0.0), "macro_f1"
+
+
+def _get_primary_severe_f1(metrics: dict[str, float]) -> tuple[float, str]:
+    """Get the primary severe-delay F1 for evaluation.
+
+    Uses test_f1_severe_delay for final model runs,
+    falls back to f1_severe_delay for regular runs.
+    Returns (value, metric_name).
+    """
+    if "test_f1_severe_delay" in metrics:
+        return metrics["test_f1_severe_delay"], "test_f1_severe_delay"
+    return metrics.get("f1_severe_delay", 0.0), "f1_severe_delay"
+
+
+def get_production_primary_macro_f1(
+    client: MlflowClient, model_name: str
+) -> tuple[float | None, str | None]:
+    """Get primary macro-F1 of current production model.
+
+    Tries test_macro_f1 first (for final models), then macro_f1.
+    Returns (value, metric_name) or (None, None).
+    """
+    try:
+        prod_version = client.get_model_version_by_alias(model_name, "production")
+        prod_run = client.get_run(prod_version.run_id)
+        prod_metrics = prod_run.data.metrics
+        if "test_macro_f1" in prod_metrics:
+            return prod_metrics["test_macro_f1"], "test_macro_f1"
+        if "macro_f1" in prod_metrics:
+            return prod_metrics["macro_f1"], "macro_f1"
+        return None, None
+    except Exception:
+        return None, None
+
+
 def evaluate_gate(
     run_id: str,
     client: MlflowClient,
@@ -73,25 +118,28 @@ def evaluate_gate(
     """Evaluate all quality gate checks."""
     metrics = get_run_metrics(run_id, client)
     cv_folds = get_cv_fold_metrics(run_id, client)
-    prod_f1 = get_current_production_macro_f1(client, model_name)
+    prod_f1, prod_metric = get_production_primary_macro_f1(client, model_name)
+
+    # Detect if this is a final-model run (evaluated on test set)
+    run_macro_f1, run_metric = _get_primary_macro_f1(metrics)
+    run_severe_f1, severe_metric = _get_primary_severe_f1(metrics)
 
     checks = {}
 
     # 1. Absolute minimum
-    macro_f1 = metrics.get("macro_f1", 0.0)
     checks["absolute_min"] = (
-        macro_f1 > ABSOLUTE_MIN,
-        f"macro_f1={macro_f1:.4f} > {ABSOLUTE_MIN}",
+        run_macro_f1 > ABSOLUTE_MIN,
+        f"{run_metric}={run_macro_f1:.4f} > {ABSOLUTE_MIN}",
     )
 
     # 2. No significant regression vs production
     if prod_f1 is not None:
         msg = (
-            f"macro_f1={macro_f1:.4f} > "
-            f"production({prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
+            f"{run_metric}={run_macro_f1:.4f} > "
+            f"production({prod_metric}={prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
         )
         checks["no_regression"] = (
-            macro_f1 > prod_f1 - REGRESSION_TOLERANCE,
+            run_macro_f1 > prod_f1 - REGRESSION_TOLERANCE,
             msg,
         )
     else:
@@ -101,10 +149,9 @@ def evaluate_gate(
         )
 
     # 3. Severe class not collapsing
-    f1_severe = metrics.get("f1_severe_delay", 0.0)
     checks["severe_min"] = (
-        f1_severe > SEVERE_MIN,
-        f"f1_severe_delay={f1_severe:.4f} > {SEVERE_MIN}",
+        run_severe_f1 > SEVERE_MIN,
+        f"{severe_metric}={run_severe_f1:.4f} > {SEVERE_MIN}",
     )
 
     # 4. All CV folds above minimum

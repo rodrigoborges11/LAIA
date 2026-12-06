@@ -200,6 +200,83 @@ def test_get_cv_fold_metrics():
     assert folds == [0.34, 0.35, 0.36]  # Sorted
 
 
+def test_evaluate_gate_final_model_uses_test_metrics():
+    """Final model run uses test_macro_f1 and test_f1_severe_delay."""
+    run_id = "final_run"
+    mock_run = MockRun(
+        {
+            "test_macro_f1": 0.38,  # Final model evaluated on test
+            "test_f1_severe_delay": 0.18,
+            "cv_fold_0_macro_f1": 0.35,
+            "cv_fold_1_macro_f1": 0.36,
+            "cv_fold_2_macro_f1": 0.34,
+        }
+    )
+    # Production also has test_ metrics
+    mock_prod_run = MockRun({"test_macro_f1": 0.37})
+    mock_versions = [
+        MagicMock(version="1", run_id="prod_run"),
+        MagicMock(version="2", run_id="final_run"),
+    ]
+    client = MockClient(
+        {"final_run": mock_run, "prod_run": mock_prod_run}, mock_versions
+    )
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    # Check it used test_ metrics
+    assert "test_macro_f1" in result.checks["absolute_min"][1]
+    assert "test_f1_severe_delay" in result.checks["severe_min"][1]
+    assert "test_macro_f1" in result.checks["no_regression"][1]
+
+
+def test_evaluate_gate_final_model_vs_regular_production():
+    """Final model (test_*) vs production with regular macro_f1."""
+    run_id = "final_run"
+    mock_run = MockRun(
+        {
+            "test_macro_f1": 0.38,
+            "test_f1_severe_delay": 0.18,
+        }
+    )
+    # Production has regular macro_f1 (not test_)
+    mock_prod_run = MockRun({"macro_f1": 0.37})
+    mock_versions = [
+        MagicMock(version="1", run_id="prod_run"),
+        MagicMock(version="2", run_id="final_run"),
+    ]
+    client = MockClient(
+        {"final_run": mock_run, "prod_run": mock_prod_run}, mock_versions
+    )
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    # Production compared with its metric (macro_f1)
+    assert "macro_f1=0.3700" in result.checks["no_regression"][1]
+    # Run uses its metric (test_macro_f1)
+    assert "test_macro_f1=0.3800" in result.checks["no_regression"][1]
+
+
+def test_evaluate_gate_final_model_fails_absolute_min():
+    """Final model fails if test_macro_f1 below threshold."""
+    run_id = "final_run"
+    mock_run = MockRun(
+        {
+            "test_macro_f1": 0.30,  # Below 0.35
+            "test_f1_severe_delay": 0.18,
+        }
+    )
+    client = MockClient({"final_run": mock_run}, [])
+
+    result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is False
+    assert result.checks["absolute_min"][0] is False
+    assert "test_macro_f1=0.3000" in result.checks["absolute_min"][1]
+
+
 def test_threshold_constants():
     """Verify threshold constants match plan."""
     assert ABSOLUTE_MIN == 0.35
