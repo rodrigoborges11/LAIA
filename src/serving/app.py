@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 
 from serving.labels import save_labels
 from serving.model import load_model
-from serving.schemas import ClassifyRequest, ClassifyResponse
+from serving.schemas import KNOWN_MODES, ClassifyRequest, ClassifyResponse
 
 # Without this only warnings reach the container logs, and the request_id
 # and mode of each request would not be visible
@@ -26,6 +26,12 @@ def health() -> dict[str, str]:
 def classify(request: ClassifyRequest) -> ClassifyResponse:
     flights = pd.DataFrame([flight.model_dump() for flight in request.instances])
     predictions = model.predict(flights)
+    if request.mode is not None and request.mode not in KNOWN_MODES:
+        logger.warning(
+            "classify request_id=%s has unknown mode %r",
+            request.request_id,
+            request.mode,
+        )
     logger.info(
         "classify request_id=%s mode=%s flights=%d",
         request.request_id,

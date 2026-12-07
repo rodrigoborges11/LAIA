@@ -223,10 +223,21 @@ def test_classify_accepts_sandbox_mode():
     assert response.status_code == 200
 
 
-def test_classify_rejects_unknown_mode():
-    body = {"mode": "test", "instances": [FLIGHT]}
+def test_classify_accepts_unknown_mode_and_logs_it(caplog):
+    # An unexpected mode must not cost a scored batch: answer and warn
+    body = {"request_id": "abc-123", "mode": "test", "instances": [FLIGHT]}
 
-    response = client.post("/classify", json=body)
+    with caplog.at_level("WARNING", logger="serving.app"):
+        response = client.post("/classify", json=body)
 
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", "mode"]
+    assert response.status_code == 200
+    assert response.json() == {"classifications": ["on_time"]}
+    assert "unknown mode 'test'" in caplog.text
+
+
+def test_classify_does_not_warn_for_known_modes(caplog):
+    with caplog.at_level("WARNING", logger="serving.app"):
+        for mode in ("sandbox", "live"):
+            client.post("/classify", json={"mode": mode, "instances": [FLIGHT]})
+
+    assert "unknown mode" not in caplog.text

@@ -48,7 +48,9 @@ class FlightRecord(BaseModel):
         return value  # anything else is left for pydantic to validate
 
 
-Mode = Literal["sandbox", "live"]
+# The values the leaderboard documents. Anything else is still accepted, so an
+# unexpected value never fails a scored batch, but it is not live traffic.
+KNOWN_MODES = ("sandbox", "live")
 
 
 class ClassifyRequest(BaseModel):
@@ -57,11 +59,13 @@ class ClassifyRequest(BaseModel):
     request_id links the predictions to the labels that arrive later on
     /labels. mode tells test traffic (sandbox, January 2024, never scored)
     from scored traffic (live); only live may feed monitoring and drift.
-    Both are optional so that manual requests without them still work.
+    Both are optional so that manual requests without them still work, and
+    mode takes any string: a value outside KNOWN_MODES is logged, not
+    rejected, and only "live" may count as live traffic.
     """
 
     request_id: str | None = None
-    mode: Mode | None = None
+    mode: str | None = None
     instances: list[FlightRecord] = Field(min_length=1)
 
 
