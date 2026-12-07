@@ -1,19 +1,26 @@
 name: Promote
 
-# Staging -> production (decision 9, revised 6 Dec):
+# Staging -> production (decision 9, revised 7 Dec):
 # 1. the :staging image runs in the staging container on VM1:8001
 # 2. contract tests against it over HTTP (serving/contract_tests.py)
-# 3. common/promotion.py decides: automatic if staging beats production by
-#    more than 0.005 and there is no active alert, otherwise a person approves
-#    in the GitHub Environment `production`
-# 4. the image is tagged :production and the model gets the @production alias;
-#    deploy.yml then ships it to VM2
+# 3. common/promotion.py decides: promote if staging beats production by
+#    more than 0.005 and there is no active alert (or it is the same model);
+#    otherwise production stays as it is
+# 4. the image is tagged :production, the model gets the @production alias,
+#    and deploy.yml ships it to VM2
+# To promote anyway (fresher data, a leakage fix), run this by hand with
+# `force`; the run records who did it.
 on:
   workflow_run:
     workflows: ["Build"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Promover mesmo que não seja melhor (fica registado quem)"
+        type: boolean
+        default: false
 
 concurrency:
   group: model-release
@@ -76,7 +83,7 @@ jobs:
             --entrypoint python "$TRAINING_IMAGE" \
             -m serving.contract_tests --url http://localhost:8001
 
-      - name: Decide automatic or manual promotion
+      - name: Decide promote or keep production
         id: decide
         run: |
           docker run --rm --network host \
@@ -85,13 +92,18 @@ jobs:
             --entrypoint python "$TRAINING_IMAGE" \
             -m common.promotion | tee decision.txt
           grep -E '^(auto|staging_version)=' decision.txt >> "$GITHUB_OUTPUT"
-          echo "### Promotion: $(grep '^reason=' decision.txt | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
+          verdict=$(grep -q '^auto=true' decision.txt && echo "promote" || echo "keep production")
+          echo "### Promotion: $verdict" >> "$GITHUB_STEP_SUMMARY"
+          echo "$(grep '^reason=' decision.txt | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
 
-  # Same steps twice: GitHub only asks for approval on a job that names the
-  # environment, so the manual path is a separate job
-  promote-auto:
+  # Runs when the decision says promote, or when someone runs this workflow by
+  # hand with force. Only people with write access to the repo (the four of
+  # us) can start it by hand, so that is the approval; the run records who.
+  # (GitHub Environments with required reviewers need a paid plan on a
+  # private repo.)
+  promote:
     needs: staging
-    if: ${{ needs.staging.outputs.auto == 'true' }}
+    if: ${{ needs.staging.outputs.auto == 'true' || (github.event_name == 'workflow_dispatch' && inputs.force) }}
     runs-on: [self-hosted, vm1]
     permissions:
       contents: read
@@ -104,24 +116,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Record a forced promotion
+        if: ${{ needs.staging.outputs.auto != 'true' }}
+        run: |
+          echo "### Forced by @${{ github.actor }} (staging was not better)" >> "$GITHUB_STEP_SUMMARY"
       - name: Promote to production
         run: scripts/promote_to_production.sh "${{ needs.staging.outputs.staging_version }}"
 
-  promote-manual:
-    needs: staging
-    if: ${{ needs.staging.outputs.auto != 'true' }}
-    runs-on: [self-hosted, vm1]
-    environment: production
+  # Only after a promotion: when production is kept, VM2 is not restarted
+  deploy:
+    needs: promote
     permissions:
       contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote to production
-        run: scripts/promote_to_production.sh "${{ needs.staging.outputs.staging_version }}"
+      packages: read
+    uses: ./.github/workflows/deploy.yml

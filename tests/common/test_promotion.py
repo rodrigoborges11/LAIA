@@ -13,13 +13,13 @@ def test_better_staging_is_promoted_automatically():
 
 
 def test_gain_must_be_above_the_margin():
-    # 0.004 better is not enough: it waits for approval
+    # 0.004 better is not enough: production stays
     d = decide(model(5, test_macro_f1=0.394), model(4, test_macro_f1=0.39), 0)
 
     assert not d.auto
 
 
-def test_worse_staging_waits_for_approval():
+def test_worse_staging_keeps_production():
     assert not decide(model(5, macro_f1=0.30), model(4, macro_f1=0.36), 0).auto
 
 
@@ -55,7 +55,7 @@ def test_falls_back_to_macro_f1_until_runs_log_test_metrics():
     assert d.reason.startswith("macro_f1")
 
 
-def test_no_common_metric_waits_for_approval():
+def test_no_common_metric_keeps_production():
     assert not decide(model(5, test_macro_f1=0.5), model(4, macro_f1=0.3), 0).auto
 
 

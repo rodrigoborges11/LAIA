@@ -1,18 +1,15 @@
 name: Deploy
 
 # Ships to VM2 only what passed staging: the :production image that
-# promote.yml tags after the contract tests (and approval, when needed).
+# promote.yml tags. Called by promote.yml after a promotion (never when
+# production is kept), or by hand, e.g. after a rollback.
 on:
-  workflow_run:
-    workflows: ["Promote"]
-    types: [completed]
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 jobs:
   deploy:
     runs-on: [self-hosted, vm2]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
 
     permissions:
       contents: read

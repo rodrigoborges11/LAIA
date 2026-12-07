@@ -1,17 +1,18 @@
 """Decides whether the staging model goes to production on its own.
 
-Decision 9 (revised 6 Dec): after the staging container passes the contract
-tests, the promotion is automatic only if
+Decision 9 (revised 7 Dec): after the staging container passes the contract
+tests, staging goes to production on its own only if
 
 - staging beats production by more than MIN_GAIN on the same metric
   (test_macro_f1, the July-December 2023 test set; macro_f1 until the final
   runs log the test metrics), and
 - there is no active alert on production.
 
-Anything else waits for a person to approve it (GitHub Environment
-`production`). When staging and production are the same model version, only
-the code or the image changed: the contract tests are the check, and the
-promotion is automatic.
+When staging and production are the same model version, only the code or the
+image changed: the contract tests are the check, and it goes too. Anything
+else keeps production as it is. To promote anyway (fresher data, a leakage
+fix), run the Promote workflow by hand with `force`; only people with write
+access can, and the run records who.
 
     python -m common.promotion   # prints auto=true|false and the reason
 """
