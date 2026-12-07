@@ -1,8 +1,12 @@
 from pathlib import Path
 
 import pandas as pd
+import skops.io
 
-from pipeline.history import rolling_stats
+from pipeline.data import CLASSES
+from pipeline.features import INPUT_COLUMNS, fit_columns
+from pipeline.history import FEATURES, HistoryFeatures, rolling_stats
+from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
@@ -49,3 +53,37 @@ def test_delays_from_day_t_onwards_do_not_change_features_up_to_t():
     pd.testing.assert_frame_equal(before[upto], after[upto])
     # Sanity check that the change is visible at all: later flights do see it.
     assert not before[~upto].equals(after[~upto])
+
+
+def test_frozen_tables_give_the_next_day_what_the_rolling_window_would():
+    train = _flights(("2023-01-01", 10, 10), ("2023-01-02", 70, 10))
+    next_day = _flights(("2023-01-03", 0, 1))
+    frozen = HistoryFeatures().fit(train).transform(next_day)
+    rolling = rolling_stats(pd.concat([train, next_day], ignore_index=True))
+    assert list(frozen[list(FEATURES)].iloc[0]) == list(rolling.iloc[-1])
+    assert frozen.loc[0, "avg_delay_carrier_last_30d"] == 40
+
+
+def test_training_flights_get_their_own_window_not_the_final_tables():
+    train = _flights(("2023-01-01", 10, 10), ("2023-01-02", 70, 10))
+    seen_in_fit = HistoryFeatures().fit_transform(train)
+    # Jan 1 has no past; the final tables (Jan 1-2) would leak Jan 2 into it.
+    assert seen_in_fit.loc[0, list(FEATURES)].isna().all()
+
+
+def test_pipeline_with_hist_features_predicts_without_arr_delay(tmp_path):
+    df = pd.read_csv(CI_SAMPLE)
+    pipe = build_pipeline(n_estimators=20, hist_features=True)
+    pipe.fit(df[fit_columns(True)], df["target"])
+    assert set(FEATURES) <= set(pipe[-1].feature_name_)
+    assert "ARR_DELAY" not in pipe[-1].feature_name_
+
+    x = df[INPUT_COLUMNS].head(50).copy()  # what the API receives: no ARR_DELAY
+    x.loc[0, ["OP_UNIQUE_CARRIER", "ORIGIN", "DEST"]] = ["ZZ", "XXX", "YYY"]
+    pred = pipe.predict(x)
+    assert set(pred) <= set(CLASSES)
+
+    path = tmp_path / "model.skops"
+    skops.io.dump(pipe, path)
+    restored = skops.io.load(path, trusted=SKOPS_TRUSTED_TYPES)
+    assert list(restored.predict(x)) == list(pred)

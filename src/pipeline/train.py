@@ -4,6 +4,7 @@ uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
 uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
 uv run python -m pipeline.train --cv
+uv run python -m pipeline.train --cv --hist-features
 """
 
 import argparse
@@ -18,7 +19,7 @@ from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
 from pipeline.cv import cross_validate
 from pipeline.data import temporal_split
-from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC
+from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC, fit_columns
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
 
@@ -48,6 +49,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--cv",
         action="store_true",
         help="CV temporal: 5 folds de 30 dias antes de --test-start (métricas cv_*)",
+    )
+    p.add_argument(
+        "--hist-features",
+        action="store_true",
+        help="features históricas dos 30 dias anteriores (pipeline/history.py)",
     )
     return p.parse_args(argv)
 
@@ -96,10 +102,12 @@ def main(argv=None) -> None:
             "learning_rate": args.learning_rate,
             "num_leaves": args.num_leaves,
         }
-    model = build_pipeline(args.model, drop=args.drop, **params)
+    model = build_pipeline(
+        args.model, drop=args.drop, hist_features=args.hist_features, **params
+    )
 
     start = time.perf_counter()
-    model.fit(train[INPUT_COLUMNS], train["target"].astype(str))
+    model.fit(train[fit_columns(args.hist_features)], train["target"].astype(str))
     fit_seconds = time.perf_counter() - start
 
     y_pred = model.predict(val[INPUT_COLUMNS])
@@ -107,7 +115,12 @@ def main(argv=None) -> None:
     metrics["fit_seconds"] = fit_seconds
     if args.cv:
         metrics |= cross_validate(
-            df, args.model, drop=args.drop, end=args.test_start, **params
+            df,
+            args.model,
+            drop=args.drop,
+            end=args.test_start,
+            hist_features=args.hist_features,
+            **params,
         )
 
     sample = api_like(val[INPUT_COLUMNS].head(100))
@@ -123,6 +136,7 @@ def main(argv=None) -> None:
             "n_train": len(train),
             "n_val": len(val),
             "cv": args.cv,
+            "hist_features": args.hist_features,
             **params,
         },
         metrics=metrics,

@@ -3,9 +3,14 @@
 No leakage: the features of a flight on day t only use flights with FL_DATE in
 [t - 30d, t - 1d]. Day t itself is left out, because a flight of day t can land
 after another flight of the same day departs.
+
+In training each flight gets its own rolling window (rolling_stats). After
+training, the API has no ARR_DELAY, so it uses tables frozen at the end of the
+training data (snapshot). HistoryFeatures does both inside the single pipeline.
 """
 
 import pandas as pd
+from sklearn.base import BaseEstimator, TransformerMixin
 
 SEVERE = 60  # minutes: the severe_delay threshold of data.make_target
 # Fewer flights than this in the window gives NaN: a mean of 2 or 3 flights
@@ -91,3 +96,55 @@ def rolling_stats(df: pd.DataFrame, days: int = 30) -> pd.DataFrame:
             if fkey == key:
                 out[feature] = merged[stat].to_numpy()
     return pd.DataFrame(out, index=df.index)[list(FEATURES)]
+
+
+def snapshot(df: pd.DataFrame, end, days: int = 30) -> dict[str, dict[str, float]]:
+    """Per feature, key -> value over the `days` days before `end`.
+
+    The same window a flight on day `end` would get from rolling_stats. Keys
+    with fewer than MIN_FLIGHTS flights are left out, so at predict time they
+    come out as NaN, like in training. Plain dicts of str -> float, which skops
+    saves without extra trusted types.
+    """
+    date = pd.to_datetime(df["FL_DATE"]).dt.normalize()
+    end = pd.Timestamp(end)
+    recent = df[(date >= end - pd.Timedelta(days=days)) & (date < end)]
+    tables = {}
+    for key, k in keys(recent).items():
+        stats = _stats(_sums(k, recent["ARR_DELAY"]).groupby("key").sum())
+        for feature, (fkey, stat) in FEATURES.items():
+            if fkey == key:
+                tables[feature] = stats[stat].dropna().to_dict()
+    return tables
+
+
+class HistoryFeatures(TransformerMixin, BaseEstimator):
+    """Adds the FEATURES columns; first step of the pipeline (--hist-features).
+
+    fit computes the tables of the last `days` days of the training data.
+    fit_transform gives each training flight its own rolling window, which
+    needs ARR_DELAY; using the final tables there would show a January flight
+    the delays of December. transform (validation, CV, API) only looks keys up
+    in the tables, so it does not need ARR_DELAY.
+    """
+
+    def __init__(self, days: int = 30):
+        self.days = days
+
+    def fit(self, X: pd.DataFrame, y=None):
+        last_day = pd.to_datetime(X["FL_DATE"]).max().normalize()
+        self.tables_ = snapshot(X, last_day + pd.Timedelta(days=1), self.days)
+        return self
+
+    def fit_transform(self, X: pd.DataFrame, y=None) -> pd.DataFrame:
+        self.fit(X)
+        return X.assign(**rolling_stats(X, self.days))
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        k = keys(X)
+        return X.assign(
+            **{
+                feature: k[key].map(self.tables_[feature]).astype(float)
+                for feature, (key, _) in FEATURES.items()
+            }
+        )
