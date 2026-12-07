@@ -18,21 +18,21 @@ Um modelo só é promovido a `staging` se passar **todos** os critérios:
 
 | Critério | Limiar | Justificativa |
 |---|---|---|
-| `macro_f1` absoluto | > 0.35 | Acima da referência dummy (0.29) com margem |
-| Não regressão vs production | `macro_f1 > production - 0.01` | Não piora mais que 1 ponto percentual |
-| Classe `severe_delay` | `f1_severe_delay > 0.15` | Classe mais rara não colapsa |
-| Estabilidade temporal (CV) | Todos folds `macro_f1 > 0.32` | `TimeSeriesSplit` 5 folds, test_size=30d |
+| `test_macro_f1` absoluto | > 0.35 | Acima da referência dummy (0.29) com margem |
+| Não regressão vs production | `test_macro_f1 > production - 0.01` | Não piora mais que 1 ponto percentual |
+| Classe `severe_delay` | `test_f1_severe_delay > 0.15` | Classe mais rara não colapsa |
+| Estabilidade temporal (CV) | Todos folds `macro_f1 > 0.32` | `time_folds` 5 folds de 30 dias, janelas expansivas |
 
 Script: `python -m monitoring.quality_gate <run_id> [--promote]`
 
-Lê métricas da run MLflow (`macro_f1`, `f1_severe_delay`, `cv_fold_*_macro_f1`) e compara com production actual.
+Lê métricas da run MLflow (`test_macro_f1`, `test_f1_severe_delay`, `cv_fold_1_macro_f1` ... `cv_fold_5_macro_f1`) e compara com production actual.
 
 ## Promoção para Production (Automática Condicional)
 
 Promoção a `production` é **automática condicional** (Opção C do plano):
 
-1. Contract tests do container `staging` na VM1:8001 passam (health, classify, latência, robustez, macro-F1 ≥ 0.32 no CI sample)
-2. `macro_f1_staging > macro_f1_production + 0.005` (ganho mínimo real)
+1. Contract tests do container `staging` na VM1:8001 passam (health, classify, latência, robustez)
+2. `test_macro_f1_staging > test_macro_f1_production + 0.005` (ganho mínimo real)
 3. **Nenhum alerta ativo** em production no Prometheus
 
 Se **qualquer** condição falhar → pede aprovação manual via GitHub Environment `production`.
@@ -44,23 +44,25 @@ Rollback é **sempre manual**: `promote_model.py --to-alias production --version
 | Tag | Origem | Exemplo |
 |---|---|---|
 | `git_commit` | `git rev-parse HEAD` ou `$GITHUB_SHA` | `a1b2c3d` |
-| `dvc_version` | `dvc version` ou hash do `.dvc` | `v1.2.3` / `abc123` |
+| `dvc_version` | md5 do ficheiro `.dvc` | `07f5912dd375fc51...` |
 | `triggered_by` | `$GITHUB_ACTOR` ou `$USER` | `github-actions` / `duarte` |
 | `split.val_start` | Parâmetro de treino | `2023-01-01` |
 | `split.test_start` | Parâmetro de treino | `2023-07-01` |
 | `final` | Modelo final para produção | `true` / `false` |
-| `experiment` | Tipo de experiência | `baseline` / `feature_ablation` / `cv_tuning` |
+| `experiment` | Tipo de experiência (param, não tag) | `baseline` / `feature_ablation` / `cv_tuning` |
 
 ## Métricas Registadas em Cada Run
 
 ### Principais
-- `macro_f1` — métrica principal do leaderboard
-- `accuracy` (novo) — accuracy global, para comparação com leaderboard
-- `f1_on_time`, `f1_moderate_delay`, `f1_severe_delay` — F1 por classe
+- `macro_f1` — métrica principal do leaderboard (validação jan–jun 2023)
+- `test_macro_f1` — métrica do teste jul–dez 2023 (run final)
+- `test_f1_severe_delay` — F1 classe rara no teste (run final)
+- `accuracy` — accuracy global, para comparação com leaderboard
+- `f1_on_time`, `f1_moderate_delay`, `f1_severe_delay` — F1 por classe na validação
 - `fit_seconds` — tempo de treino
 
 ### Cross-Validation (quando aplicável)
-- `cv_fold_0_macro_f1` ... `cv_fold_4_macro_f1` — macro-F1 por fold temporal
+- `cv_fold_1_macro_f1` ... `cv_fold_5_macro_f1` — macro-F1 por fold temporal (por data, `time_folds`)
 - `cv_macro_f1_mean`, `cv_macro_f1_std` — agregados
 
 ### Subgrupos (top-10 carriers + top-20 origins + other)
@@ -82,13 +84,13 @@ Rollback é **sempre manual**: `promote_model.py --to-alias production --version
 
 ## Workflow de Evidência (Atualizado)
 
-1. Treinar com CV temporal → regista run com tags + métricas CV + subgroup
+1. Treinar com CV temporal (`--cv`) → regista run com tags + métricas CV + subgroup + experiment (param)
 2. `python -m monitoring.quality_gate <run_id> --promote` → promove a staging se gate passa
-3. CI faz deploy automático de `:staging` na VM1:8001 + contract tests
-4. Se contract tests passam + macro-F1 ganho > 0.005 + sem alertas → auto-promove a production
+3. CI faz deploy automático de `:staging` na VM1:8001 + contract tests (health, classify, latência, robustez)
+4. Se contract tests passam + `test_macro_f1` ganho > 0.005 + sem alertas → auto-promove a production
 5. Caso contrário → aprovação manual no GitHub Environment `production`
 6. Build da imagem `:production` com modelo promovido → GHCR
-7. Deploy na VM2:8000 via `deploy.yml`
+7. Deploy na VM2:8080 via `deploy.yml`
 
 ## Comandos Úteis
 
