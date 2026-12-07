@@ -19,6 +19,7 @@ dependencies = [
     "pyarrow>=17.0.0",
     "pydantic>=2.9.0",
     "dvc[ssh]>=3.67.1",
+    "prometheus-fastapi-instrumentator>=7.0.0",
 ]
 
 [project.optional-dependencies]
