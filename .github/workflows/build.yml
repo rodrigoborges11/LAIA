@@ -2,13 +2,25 @@ name: Build
 
 # Serving image with the @staging model baked in, tagged :staging. It goes to
 # the staging container on VM1 (promote.yml) and only becomes :production
-# after the contract tests pass. Runs after each training on main, or by hand
-# to ship API changes with the current model.
+# after the contract tests pass. Runs after each training on main (new
+# model), on merges that change the serving code or its image (same model,
+# new code), or by hand.
 on:
   workflow_run:
     workflows: ["Train"]
     types: [completed]
     branches: [main]
+  push:
+    branches: [main]
+    # Not src/pipeline/**: those changes retrain first, and Train triggers this
+    paths:
+      - "src/serving/**"
+      - "src/common/**"
+      - "docker/serving.Dockerfile"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/build.yml"
+      - ".github/workflows/promote.yml"
   workflow_dispatch:
 
 # One model release at a time: Build and Promote share this group
@@ -19,7 +31,7 @@ concurrency:
 jobs:
   build:
     runs-on: [self-hosted, vm1]
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
 
     permissions:
       contents: read
