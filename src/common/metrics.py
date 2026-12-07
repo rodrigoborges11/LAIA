@@ -1,6 +1,6 @@
 import matplotlib.pyplot as plt
 import numpy as np
-from sklearn.metrics import confusion_matrix, f1_score
+from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
 
 CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 
@@ -8,7 +8,7 @@ CLASSES = ["on_time", "moderate_delay", "severe_delay"]
 def compute_classification_metrics(
     y_true: list[str] | np.ndarray, y_pred: list[str] | np.ndarray
 ) -> tuple[dict[str, float], plt.Figure]:
-    """Calcula macro-F1, F1 por classe e gera matriz de confusão."""
+    """Calcula macro-F1, F1 por classe, accuracy e gera matriz de confusão."""
     y_true_arr = np.asarray(y_true)
     y_pred_arr = np.asarray(y_pred)
 
@@ -38,11 +38,14 @@ def compute_classification_metrics(
         zero_division=0,
     )
 
+    accuracy = float(accuracy_score(y_true_arr, y_pred_arr))
+
     metrics = {
         "macro_f1": macro_f1,
         "f1_on_time": float(per_class_f1[0]),
         "f1_moderate_delay": float(per_class_f1[1]),
         "f1_severe_delay": float(per_class_f1[2]),
+        "accuracy": accuracy,
     }
 
     cm = confusion_matrix(y_true_arr, y_pred_arr, labels=CLASSES)
