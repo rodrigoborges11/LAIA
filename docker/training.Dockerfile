@@ -1,7 +1,7 @@
 # Training image. Data is not baked in: mount it at /app/data.
 #   docker build -f docker/training.Dockerfile -t laia-training .
 #   docker run --rm -v "$PWD/data:/app/data" \
-#       -e MLFLOW_TRACKING_URI=http://10.17.0.204:5000 \
+#       -e MLFLOW_TRACKING_URI=http://10.17.0.236:5000 \
 #       laia-training --data data/processed/flights.parquet --register
 FROM python:3.12-slim
 
