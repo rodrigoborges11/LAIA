@@ -1,10 +1,10 @@
 """Quality gate for automated promotion to staging.
 
 Checks if a training run meets the criteria for automatic promotion to staging:
-- macro_f1 > ABSOLUTE_MIN (0.35)
-- macro_f1 > current_production_macro_f1 - REGRESSION_TOLERANCE (0.01)
-- f1_severe > SEVERE_MIN (0.15)
-- ALL CV folds macro_f1 > CV_MIN (0.32)
+- test_macro_f1 > ABSOLUTE_MIN (0.35)
+- test_macro_f1 > current_production_test_macro_f1 - REGRESSION_TOLERANCE (0.01)
+- test_f1_severe_delay > SEVERE_MIN (0.15)
+- ALL CV folds macro_f1 > CV_MIN (0.32) — REQUIRED, not optional
 
 Usage:
     python -m monitoring.quality_gate <run_id> [--promote]
@@ -43,7 +43,7 @@ def get_run_metrics(run_id: str, client: MlflowClient) -> dict[str, float]:
 def get_cv_fold_metrics(run_id: str, client: MlflowClient) -> list[float]:
     """Extract CV fold macro-F1 metrics from a run.
 
-    Expected metric names: cv_fold_0_macro_f1, cv_fold_1_macro_f1, ...
+    Expected metric names: cv_fold_1_macro_f1, cv_fold_2_macro_f1, ...
     """
     run = client.get_run(run_id)
     folds = []
@@ -51,18 +51,6 @@ def get_cv_fold_metrics(run_id: str, client: MlflowClient) -> list[float]:
         if k.startswith("cv_fold_") and k.endswith("_macro_f1"):
             folds.append(float(v))
     return sorted(folds)
-
-
-def get_current_production_macro_f1(
-    client: MlflowClient, model_name: str
-) -> float | None:
-    """Get macro-F1 of current production model, if any."""
-    try:
-        prod_version = client.get_model_version_by_alias(model_name, "production")
-        prod_run = client.get_run(prod_version.run_id)
-        return prod_run.data.metrics.get("macro_f1")
-    except Exception:
-        return None
 
 
 def _get_primary_macro_f1(metrics: dict[str, float]) -> tuple[float, str]:
@@ -154,17 +142,19 @@ def evaluate_gate(
         f"{severe_metric}={run_severe_f1:.4f} > {SEVERE_MIN}",
     )
 
-    # 4. All CV folds above minimum
+    # 4. All CV folds above minimum — REQUIRED, not optional
     if cv_folds:
         min_fold = min(cv_folds)
         folds_str = ", ".join(f"{f:.4f}" for f in cv_folds)
         msg = f"min CV fold macro_f1={min_fold:.4f} > {CV_MIN} (folds: [{folds_str}])"
         checks["cv_stability"] = (min_fold > CV_MIN, msg)
     else:
-        checks["cv_stability"] = (
-            True,
-            "No CV folds logged, skipping stability check",
+        # Run without CV should fail the gate
+        msg = (
+            "No CV folds logged (missing cv_fold_1_macro_f1 "
+            "... cv_fold_5_macro_f1). Run with --cv flag."
         )
+        checks["cv_stability"] = (False, msg)
 
     passed = all(v[0] for v in checks.values())
     return GateResult(passed=passed, checks=checks)
@@ -195,7 +185,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--tracking-uri",
-        default=os.getenv("MLFLOW_TRACKING_URI", "http://10.17.0.204:5000"),
+        default=os.getenv("MLFLOW_TRACKING_URI", "http://10.17.0.236:5000"),
     )
     args = parser.parse_args()
 

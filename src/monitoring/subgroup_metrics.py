@@ -42,7 +42,7 @@ def load_predictions_labels(
             v.true_class
         FROM monitoring.prediction_vs_label v
         WHERE v.mode = :mode
-          AND v.predicted_at >= NOW() - INTERVAL ':hours hours'
+          AND v.predicted_at >= NOW() - make_interval(hours => :hours)
           AND v.true_class IS NOT NULL
     """)
     with engine.connect() as conn:

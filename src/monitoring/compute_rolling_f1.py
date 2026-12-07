@@ -33,9 +33,7 @@ def get_metrics_for_window(
 ) -> dict[str, float]:
     """Compute all metrics for a single time window."""
     if df.empty:
-        return {
-            f"rolling_macro_f1_{window_name}": 0.0,
-        }
+        return {}
 
     metrics = {f"rolling_macro_f1_{window_name}": compute_overall_macro_f1(df)}
 
@@ -53,12 +51,7 @@ def get_metrics_for_window(
 def get_predictions_count(df: pd.DataFrame, window_name: str) -> dict[str, float]:
     """Get prediction counts by class for a window."""
     if df.empty:
-        return {
-            f"predictions_total_{window_name}": 0,
-            f"predictions_on_time_{window_name}": 0,
-            f"predictions_moderate_delay_{window_name}": 0,
-            f"predictions_severe_delay_{window_name}": 0,
-        }
+        return {}
 
     counts = df["predicted_class"].value_counts()
     return {
@@ -126,6 +119,10 @@ def main() -> int:
 
     try:
         metrics = compute_all_rolling_metrics(engine, mode=args.mode)
+        if not metrics:
+            # Don't write empty metrics — avoids false alerts in Grafana
+            print("No data in time windows, skipping metrics write")
+            return 0
         write_prometheus_textfile(metrics, args.output_dir)
         return 0
     except Exception as e:

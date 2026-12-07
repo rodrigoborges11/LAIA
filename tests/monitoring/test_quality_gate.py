@@ -38,18 +38,20 @@ class MockClient:
 
 
 def test_evaluate_gate_passes_all_checks():
-    """All checks pass with good metrics and CV folds."""
+    """All checks pass with good metrics and CV folds (1-indexed)."""
     run_id = "test_run"
     mock_run = MockRun(
         {
-            "macro_f1": 0.38,
-            "f1_severe_delay": 0.20,
-            "cv_fold_0_macro_f1": 0.35,
-            "cv_fold_1_macro_f1": 0.36,
-            "cv_fold_2_macro_f1": 0.34,
+            "test_macro_f1": 0.38,
+            "test_f1_severe_delay": 0.20,
+            "cv_fold_1_macro_f1": 0.35,
+            "cv_fold_2_macro_f1": 0.36,
+            "cv_fold_3_macro_f1": 0.34,
+            "cv_fold_4_macro_f1": 0.35,
+            "cv_fold_5_macro_f1": 0.36,
         }
     )
-    mock_prod_run = MockRun({"macro_f1": 0.37})
+    mock_prod_run = MockRun({"test_macro_f1": 0.37})
     mock_versions = [
         MagicMock(version="1", run_id="prod_run"),
         MagicMock(version="2", run_id="test_run"),
@@ -146,31 +148,32 @@ def test_evaluate_gate_fails_cv_stability():
     assert result.checks["cv_stability"][0] is False
 
 
-def test_evaluate_gate_no_production_model():
-    """Passes regression check when no production model exists."""
+def test_evaluate_gate_no_production_model_fails_without_cv():
+    """Fails when no production model AND no CV folds (CV is required)."""
     run_id = "test_run"
     mock_run = MockRun(
         {
-            "macro_f1": 0.38,
-            "f1_severe_delay": 0.20,
+            "test_macro_f1": 0.38,
+            "test_f1_severe_delay": 0.20,
         }
     )
     client = MockClient({"test_run": mock_run}, [])
 
     result = evaluate_gate(run_id, client, "flight-delay-classifier")
 
-    assert result.passed is True
+    assert result.passed is False
     assert result.checks["no_regression"][0] is True
-    assert "skipping" in result.checks["no_regression"][1].lower()
+    assert result.checks["cv_stability"][0] is False
+    assert "No CV folds logged" in result.checks["cv_stability"][1]
 
 
-def test_evaluate_gate_no_cv_folds():
-    """Passes CV stability check when no CV folds logged."""
+def test_evaluate_gate_no_cv_folds_fails():
+    """Fails when no CV folds logged (CV is required)."""
     run_id = "test_run"
     mock_run = MockRun(
         {
-            "macro_f1": 0.38,
-            "f1_severe_delay": 0.20,
+            "test_macro_f1": 0.38,
+            "test_f1_severe_delay": 0.20,
             # No cv_fold_* metrics
         }
     )
@@ -178,9 +181,9 @@ def test_evaluate_gate_no_cv_folds():
 
     result = evaluate_gate(run_id, client, "flight-delay-classifier")
 
-    assert result.passed is True
-    assert result.checks["cv_stability"][0] is True
-    assert "skipping" in result.checks["cv_stability"][1].lower()
+    assert result.passed is False
+    assert result.checks["cv_stability"][0] is False
+    assert "No CV folds logged" in result.checks["cv_stability"][1]
 
 
 def test_get_cv_fold_metrics():
@@ -201,15 +204,17 @@ def test_get_cv_fold_metrics():
 
 
 def test_evaluate_gate_final_model_uses_test_metrics():
-    """Final model run uses test_macro_f1 and test_f1_severe_delay."""
+    """Final model run uses test_macro_f1 and test_f1_severe_delay with 5 CV folds."""
     run_id = "final_run"
     mock_run = MockRun(
         {
             "test_macro_f1": 0.38,  # Final model evaluated on test
             "test_f1_severe_delay": 0.18,
-            "cv_fold_0_macro_f1": 0.35,
-            "cv_fold_1_macro_f1": 0.36,
-            "cv_fold_2_macro_f1": 0.34,
+            "cv_fold_1_macro_f1": 0.35,
+            "cv_fold_2_macro_f1": 0.36,
+            "cv_fold_3_macro_f1": 0.34,
+            "cv_fold_4_macro_f1": 0.35,
+            "cv_fold_5_macro_f1": 0.36,
         }
     )
     # Production also has test_ metrics
@@ -238,6 +243,11 @@ def test_evaluate_gate_final_model_vs_regular_production():
         {
             "test_macro_f1": 0.38,
             "test_f1_severe_delay": 0.18,
+            "cv_fold_1_macro_f1": 0.35,
+            "cv_fold_2_macro_f1": 0.36,
+            "cv_fold_3_macro_f1": 0.34,
+            "cv_fold_4_macro_f1": 0.35,
+            "cv_fold_5_macro_f1": 0.36,
         }
     )
     # Production has regular macro_f1 (not test_)

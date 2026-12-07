@@ -13,7 +13,7 @@ from monitoring.compute_rolling_f1 import (
 
 
 def test_get_metrics_for_window_empty():
-    """Return zeros for empty DataFrame."""
+    """Return empty dict for empty DataFrame (no metrics written for empty windows)."""
     df = pd.DataFrame(
         {
             "predicted_class": pd.Series(dtype=str),
@@ -23,7 +23,7 @@ def test_get_metrics_for_window_empty():
         }
     )
     metrics = get_metrics_for_window(df, "24h")
-    assert metrics == {"rolling_macro_f1_24h": 0.0}
+    assert metrics == {}
 
 
 def test_get_metrics_for_window_perfect():
@@ -65,7 +65,7 @@ def test_get_predictions_count():
 
 
 def test_get_predictions_count_empty():
-    """Return zeros for empty DataFrame."""
+    """Return empty dict for empty DataFrame (no metrics written for empty windows)."""
     df = pd.DataFrame(
         {
             "predicted_class": pd.Series(dtype=str),
@@ -75,8 +75,7 @@ def test_get_predictions_count_empty():
         }
     )
     counts = get_predictions_count(df, "24h")
-    assert counts["predictions_total_24h"] == 0
-    assert all(v == 0 for v in counts.values())
+    assert counts == {}
 
 
 def test_compute_all_rolling_metrics():
