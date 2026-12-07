@@ -7,7 +7,7 @@ import skops.io
 from pipeline.data import CLASSES
 from pipeline.features import INPUT_COLUMNS
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
-from pipeline.train import api_like
+from pipeline.train import api_like, dvc_version
 
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
@@ -39,10 +39,29 @@ def test_pipeline_loads_back_from_skops_with_trusted_types(model, tmp_path):
     assert list(restored.predict(x)) == list(pipe.predict(x))
 
 
+def test_drop_removes_feature_but_keeps_api_input(tmp_path):
+    pipe, df = _fit("lightgbm", n_estimators=20, drop=["DAY_OF_MONTH"])
+    assert "DAY_OF_MONTH" not in pipe[-1].feature_name_
+    x = df[INPUT_COLUMNS].head(50)  # same raw columns as without drop
+    path = tmp_path / "model.skops"
+    skops.io.dump(pipe, path)
+    restored = skops.io.load(path, trusted=SKOPS_TRUSTED_TYPES)
+    assert list(restored.predict(x)) == list(pipe.predict(x))
+
+
 def test_signature_sample_uses_json_number_types():
     df = pd.read_csv(CI_SAMPLE, parse_dates=["FL_DATE"])[INPUT_COLUMNS]
     x = api_like(df.astype({"DISTANCE": "float32"}))  # Parquet stores float32
     assert x.select_dtypes("number").dtypes.eq("float64").all()
+
+
+def test_dvc_version_reads_md5_from_pointer(tmp_path):
+    data = tmp_path / "flights.parquet"
+    (tmp_path / "flights.parquet.dvc").write_text(
+        "outs:\n- md5: 07f5912dd375fc510061ee8b1140a5f8\n  path: flights.parquet\n"
+    )
+    assert dvc_version(str(data)) == "07f5912dd375fc510061ee8b1140a5f8"
+    assert dvc_version(str(tmp_path / "dev_sample.parquet")) is None
 
 
 def test_dummy_predicts_most_frequent_class():

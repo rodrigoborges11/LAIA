@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from pipeline.data import CLASSES, ci_sample, make_target, temporal_split
+from pipeline.data import CLASSES, ci_sample, make_target, temporal_split, time_folds
 from pipeline.features import CATEGORICAL, NUMERIC, add_features
 
 
@@ -34,6 +34,21 @@ def test_temporal_split_is_disjoint_and_ordered():
     assert val["FL_DATE"].min() == pd.Timestamp("2023-01-01")
     assert val["FL_DATE"].max() == pd.Timestamp("2023-06-30")
     assert test["FL_DATE"].min() == pd.Timestamp("2023-07-01")
+
+
+def test_time_folds_train_on_the_past_and_stop_before_test():
+    folds = list(time_folds(_fake()))
+    assert [f[0] for f in folds] == list(
+        pd.date_range("2023-02-01", periods=5, freq="30D")
+    )
+    for start, train, val in folds:
+        # training only sees flights before the window it is validated on
+        assert train["FL_DATE"].max() < start == val["FL_DATE"].min()
+        assert val["FL_DATE"].nunique() == 30
+    # consecutive windows, no overlap, and nothing from the test split
+    for (_, _, a), (_, _, b) in zip(folds, folds[1:]):
+        assert a["FL_DATE"].max() < b["FL_DATE"].min()
+    assert folds[-1][2]["FL_DATE"].max() == pd.Timestamp("2023-06-30")
 
 
 def test_ci_sample_50_per_month_all_classes():

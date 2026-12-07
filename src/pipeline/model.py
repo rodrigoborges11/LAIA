@@ -17,10 +17,18 @@ SKOPS_TRUSTED_TYPES = [
 ]
 
 
-def build_pipeline(model: str = "lightgbm", **params) -> Pipeline:
-    """Raw BTS columns in, delay class out: the single artifact the API loads."""
+def build_pipeline(
+    model: str = "lightgbm", drop: list[str] | None = None, **params
+) -> Pipeline:
+    """Raw BTS columns in, delay class out: the single artifact the API loads.
+
+    `drop` lists features to leave out (ablation); the API input is unchanged.
+    """
     if model == "dummy":
         clf = DummyClassifier(strategy="most_frequent")
     else:
         clf = LGBMClassifier(**{**LIGHTGBM_DEFAULTS, **params})
-    return make_pipeline(FunctionTransformer(add_features), clf)
+    # kw_args stays None without drop, so default pipelines are saved as before.
+    kw_args = {"drop": drop} if drop else None
+    features = FunctionTransformer(add_features, kw_args=kw_args)
+    return make_pipeline(features, clf)
