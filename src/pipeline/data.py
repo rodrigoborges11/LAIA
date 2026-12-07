@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -80,6 +81,25 @@ def temporal_split(
         df[(d >= val_start) & (d < test_start)],
         df[d >= test_start],
     )
+
+
+def time_folds(
+    df: pd.DataFrame, n_folds: int = 5, days: int = 30, end: str = "2023-07-01"
+) -> Iterator[tuple[pd.Timestamp, pd.DataFrame, pd.DataFrame]]:
+    """Folds for temporal CV, by date rather than by row count.
+
+    Each fold validates on a `days`-day window and trains on every flight
+    before it (expanding window). The windows are consecutive and the last one
+    ends at `end`, the start of the test split, so the test is never touched.
+    With the defaults the windows cover 2023-02-01 to 2023-06-30.
+    Yields (window start, train, validation), one fold at a time to save memory.
+    """
+    d = df["FL_DATE"]
+    window = pd.Timedelta(days=days)
+    first = pd.Timestamp(end) - n_folds * window
+    for k in range(n_folds):
+        start = first + k * window
+        yield start, df[d < start], df[(d >= start) & (d < start + window)]
 
 
 def _months(df: pd.DataFrame) -> pd.Series:
