@@ -27,12 +27,14 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 ## O que o enunciado (v1.1) exige e onde está no plano
 
 ### A. Data and Model Management (20 %)
+
 - Reproducible data preprocessing pipelines → feito; reforçado por DVC
 - MLflow experiment tracking e Model Registry → feito; reforçado por métricas por subgrupo e quality gate
 - Git e GitHub → feito
 - **(Bónus) DVC** → feito no checkpoint; **integração no CI/CD reforçada** com push automático quando o `/labels` enche novos dados
 
 ### B. Automation and Deployment (20 % + 20 %)
+
 - Automated testing + training em GitHub Actions → feito; refactor para imagens construídas antes do treino `[fb]`
 - Docker container para serving → feito
 - CI/CD automático do deploy → feito; **staging deployado real** antes de production `[fb]`
@@ -43,6 +45,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **Multiple evaluation rounds + ground-truth labels delayed** → `/labels` novo; sandbox vs live; drift + CT para rounds de 2024+ `[fb-leaderboard]`
 
 ### C. Monitoring and Drift Detection (20 %)
+
 - Overall predictive performance → macro-F1 rolling 24 h em Grafana
 - **Subgrupos (operating airlines + origin airports)** → métricas por companhia e aeroporto
 - Input distribution drift + performance drift ao longo do tempo → PSI + Chi² + macro-F1 rolling
@@ -51,6 +54,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **(Bónus) Automated retraining por drift/degradação** → workflow `continuous_train.yml`
 
 ### Deliverables obrigatórios
+
 - GitHub Repository + commits significativos → em curso
 - Experiment & Model Versioning com promoção entre stages → feito + evidência visual do staging container a correr
 - CI/CD pipeline testing + training + packaging + deployment → feito + refactor novo
@@ -60,6 +64,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **Self- and Peer-Assessment** → último dia (quinta)
 
 **Secções do relatório (do enunciado, secção 6A):**
+
 1. Dataset and preprocessing steps · Alex
 2. Model architecture and training strategy · Alex
 3. MLOps pipeline design and implementation · Rodrigo
@@ -104,11 +109,11 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ## Divisão por pessoa (continua igual ao checkpoint)
 
-| Pessoa                 | Bloco                                                        | Entrega até quinta 10                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A** · Alex    | Modelo, features históricas, CV temporal                    | Modelo final retreinado com 2022+2023, CV temporal como evidência, features históricas sem leakage                                                 |
-| **B** · Duarte  | Quality gate, métricas por subgrupo, storage de labels      | Quality gate automático para `staging`; métricas por companhia e aeroporto no MLflow; tabela de predictions+labels em Postgres                      |
-| **C** · Tiago   | `/labels`, sandbox vs live, testes com o formato do leaderboard | `POST /labels` a receber e persistir; distinção `sandbox`/`live`; endpoint testado contra o formato real                                             |
+| Pessoa                 | Bloco                                                                                | Entrega até quinta 10                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A** · Alex    | Modelo, features históricas, CV temporal                                            | Modelo final retreinado com 2022+2023, CV temporal como evidência, features históricas sem leakage                                                |
+| **B** · Duarte  | Quality gate, métricas por subgrupo, storage de labels                              | Quality gate automático para `staging`; métricas por companhia e aeroporto no MLflow; tabela de predictions+labels em Postgres                  |
+| **C** · Tiago   | `/labels`, sandbox vs live, testes com o formato do leaderboard                    | `POST /labels` a receber e persistir; distinção `sandbox`/`live`; endpoint testado contra o formato real                                    |
 | **D** · Rodrigo | CI (imagens antes do treino), staging deployed, monitorização, drift, DVC no CI/CD | Build de imagens em cada PR; treino dentro da imagem; staging na VM1; Prometheus+Grafana na VM2; dashboard; alertas; drift detection; DVC push auto |
 
 **Para todos:** rever os PRs dos colegas, escrever o próprio capítulo do relatório à medida que faz a parte, e registar decisões no log.
@@ -228,11 +233,11 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [x] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
-- [x] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
-- [x] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
-- [x] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
-- [x] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
+- [X] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
+- [X] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
+- [X] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
+- [X] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
+- [X] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
 
 **Domingo 6**
 
@@ -292,7 +297,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ### Transversais (todos, quinta 10)
 
-- [x] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
+- [X] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
 - [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
 - [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
 - [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
@@ -331,15 +336,16 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 
 ## Calendário e marcos de integração (6 dias)
 
-| Dia               | Marco                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Sáb 5**  | Decisões em equipa; `/labels` no ar; imagens de treino e serving a construírem na CI; endpoint registado confirmado no leaderboard |
-| **Dom 6**  | Features históricas e CV temporal no treino; staging container no ar na VM1:8001 com contract tests                               |
-| **Seg 7**  | Modelo final promovido a staging → gate → production; Prometheus + Grafana a correr com métricas base                           |
+| Dia              | Marco                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sáb 5** | Decisões em equipa; `/labels` no ar; imagens de treino e serving a construírem na CI; endpoint registado confirmado no leaderboard          |
+| **Dom 6**  | Features históricas e CV temporal no treino; staging container no ar na VM1:8001 com contract tests                                            |
+| **Seg 7**  | Modelo final promovido a staging → gate → production; Prometheus + Grafana a correr com métricas base                                        |
 | **Ter 8**  | Drift detection + alertas no Grafana; métricas por subgrupo a fluir; API a persistir predictions e labels; capítulos do relatório começados |
-| **Qua 9**  | Continuous training workflow pronto; DVC push automático; ensaio técnico fim-a-fim; drafts do relatório fechados individualmente |
-| **Qui 10** | Relatório final integrado; slides e demo; peer-assessment; **submissão à noite**                                              |
-| **Sex 11** | Buffer: ensaio final e eventual patch; **entrega oficial**                                                                        |
+| **Qua 9**  | Continuous training workflow pronto; DVC push automático; ensaio técnico fim-a-fim; drafts do relatório fechados individualmente             |
+| **Qui 10** | Relatório final integrado; slides e demo; peer-assessment; **submissão à noite**                                                       |
+| **Sex 11** | Buffer: ensaio final e eventual patch; **entrega oficial**                                                                                |
+
 
 ---
 
