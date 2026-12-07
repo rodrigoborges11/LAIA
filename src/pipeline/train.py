@@ -2,7 +2,7 @@
 
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
-uv run python -m pipeline.train --drop DAY_OF_MONTH DISTANCE  # ablação de DISTANCE
+uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
 uv run python -m pipeline.train --cv
 uv run python -m pipeline.train --cv --hist-features
 """
@@ -22,6 +22,10 @@ from pipeline.data import temporal_split
 from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC, fit_columns
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
+# Out of every model since the ablation of 7 Dec. Dropped here and not in
+# add_features, so the model already in production keeps working.
+ALWAYS_DROP = ["DAY_OF_MONTH"]
+
 
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
@@ -35,13 +39,11 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--register", action="store_true", help="regista no registry")
     p.add_argument(
         "--drop",
-        nargs="*",
-        # Out by the ablation of 7 Dec; dropped here, not in add_features, so
-        # the model already in production keeps working with the new code.
-        default=["DAY_OF_MONTH"],
+        nargs="+",
+        default=[],
         choices=CATEGORICAL + NUMERIC,
-        help="features a tirar (por omissão DAY_OF_MONTH; --drop sem nada "
-        "não tira nenhuma; para tirar mais, repetir: --drop DAY_OF_MONTH DISTANCE)",
+        help="features a tirar além do DAY_OF_MONTH, que sai sempre (ablação), "
+        "ex.: --drop DISTANCE",
     )
     p.add_argument(
         "--experiment",
@@ -58,7 +60,9 @@ def parse_args(argv=None) -> argparse.Namespace:
         action="store_true",
         help="features históricas dos 30 dias anteriores (pipeline/history.py)",
     )
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    args.drop = ALWAYS_DROP + [c for c in args.drop if c not in ALWAYS_DROP]
+    return args
 
 
 def git_sha() -> str | None:

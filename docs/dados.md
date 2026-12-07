@@ -59,7 +59,7 @@ Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofM
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Os modelos treinados desde 7 Dez usam 9: o `DAY_OF_MONTH` sai pelo `--drop` por omissão do `train.py`, mas o `add_features` continua a calculá-lo, porque o modelo em produção foi guardado com uma referência a esta função e ainda o espera (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Os modelos treinados desde 7 Dez usam 9: o `DAY_OF_MONTH` sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), mas o `add_features` continua a calculá-lo, porque o modelo em produção foi guardado com uma referência a esta função e ainda o espera (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
 | Feature | Origem | Porquê | Importância (gain) |
 |---|---|---|---|
@@ -80,7 +80,7 @@ A importância vem do baseline treinado com os dados todos (soma do ganho das di
 
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
 - **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
-  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`. Sai pelo `--drop` por omissão do `train.py`, não do `add_features`: se a função deixasse de o calcular, o modelo em produção (que espera 10 features) deixava de conseguir prever depois do próximo deploy.
+  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`. Sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), não do `add_features`: se a função deixasse de o calcular, o modelo em produção (que espera 10 features) deixava de conseguir prever depois do próximo deploy.
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.

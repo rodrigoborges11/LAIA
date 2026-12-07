@@ -82,4 +82,9 @@ def test_training_defaults_follow_the_ablation_and_the_grid():
     args = parse_args([])
     assert args.drop == ["DAY_OF_MONTH"]  # ablation of 7 Dec
     assert (args.num_leaves, args.learning_rate, args.n_estimators) == (63, 0.1, 500)
-    assert parse_args(["--drop"]).drop == []  # keep every feature
+
+
+def test_drop_adds_to_day_of_month_instead_of_replacing_it():
+    # Review of PR #33: --drop DISTANCE alone used to bring DAY_OF_MONTH back.
+    assert parse_args(["--drop", "DISTANCE"]).drop == ["DAY_OF_MONTH", "DISTANCE"]
+    assert parse_args(["--drop", "DAY_OF_MONTH"]).drop == ["DAY_OF_MONTH"]
