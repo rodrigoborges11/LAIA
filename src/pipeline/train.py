@@ -2,7 +2,7 @@
 
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
-uv run python -m pipeline.train --experiment feature_ablation --drop DAY_OF_MONTH
+uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
 uv run python -m pipeline.train --cv
 """
 
@@ -37,7 +37,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         nargs="+",
         default=[],
         choices=CATEGORICAL + NUMERIC,
-        help="features a tirar (ablação), ex.: --drop DAY_OF_MONTH",
+        help="features a tirar (ablação), ex.: --drop DISTANCE",
     )
     p.add_argument(
         "--experiment",

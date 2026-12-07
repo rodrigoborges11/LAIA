@@ -40,8 +40,8 @@ def test_pipeline_loads_back_from_skops_with_trusted_types(model, tmp_path):
 
 
 def test_drop_removes_feature_but_keeps_api_input(tmp_path):
-    pipe, df = _fit("lightgbm", n_estimators=20, drop=["DAY_OF_MONTH"])
-    assert "DAY_OF_MONTH" not in pipe[-1].feature_name_
+    pipe, df = _fit("lightgbm", n_estimators=20, drop=["DISTANCE"])
+    assert "DISTANCE" not in pipe[-1].feature_name_
     x = df[INPUT_COLUMNS].head(50)  # same raw columns as without drop
     path = tmp_path / "model.skops"
     skops.io.dump(pipe, path)
