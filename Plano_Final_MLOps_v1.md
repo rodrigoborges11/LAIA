@@ -96,7 +96,7 @@ Decisão: container de serving na VM1 (porta 8001, nome `laia-serving-staging`) 
 
 As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o atraso médio do carrier `AA` em `JFK` depois de os voos reais terem acontecido. A questão é onde vivem em produção:
 
-- **Opção escolhida: pré-calcular no treino e meter dentro da imagem de serving.** O pipeline de treino calcula uma tabela `(carrier, origin, hour, dia_da_semana) → média de atraso dos últimos N dias`, essa tabela é serializada junto do modelo no artefacto do MLflow, e a imagem de serving carrega-a quando arranca. O `/labels` pode guardar os atrasos reais num ficheiro local para alimentar o próximo treino, mas **não é lido pelo `/classify`**.
+- **Opção escolhida: pré-calcular no treino e meter dentro do pipeline.** Um transformer sklearn dentro do pipeline único calcula no `fit` as tabelas das features históricas (chaves e definições na tarefa do Alex: companhia, origem, origem×hora, rota; janela de 30 dias, decisão 4) e vai buscar os valores no `transform`. As tabelas ficam no mesmo artefacto do modelo no MLflow e a imagem de serving não carrega nenhum ficheiro à parte (decisão de 7 Dez). O `/labels` pode guardar os atrasos reais num ficheiro local para alimentar o próximo treino, mas **não é lido pelo `/classify`**.
 - **Porquê:** o `/classify` não depende de nenhum serviço externo (Redis, base de dados). Se o storage de labels cair, o endpoint continua a responder, o que é requisito do enunciado (robustez a pedidos durante a avaliação). Além disso, as previsões ficam determinísticas por imagem, o que facilita os testes de contrato — pode-se verificar que um input fixo dá sempre a mesma saída.
 - **Trade-off:** as médias ficam congeladas entre treinos. Para atrasos médios por companhia e aeroporto isto é aceitável (mudam lentamente). Se precisarmos de reagir mais depressa a mudanças de contexto, aumenta-se a frequência do retreino ou dispara-se treino quando o drift passa um limiar — é o que o bónus de treino contínuo faz.
 
@@ -121,26 +121,28 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa e confirmar que não piora em jul-dez 2023 (a importância 11,7 % estava a soar a decorar 2022) · tag `experiment=feature_ablation`
-- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, hora `h` e dia da semana `d`, acrescentar:
+- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
+- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
   - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
   - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
   - `avg_delay_origin_last_30d` idem por `ORIGIN`
   - `pct_severe_origin_hour_last_30d` por `(ORIGIN, DEP_HOUR)` (congestionamento horário do aeroporto)
   - `avg_delay_route_last_30d` por `(ORIGIN, DEST)`
   - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
+  - **Sem histórico fica NaN** (decisão 7 Dez), igual no treino e na API: primeiros 30 dias de 2022, companhia/aeroporto/rota/origem×hora nunca vistos, e grupos com **menos de 10 voos** na janela. Não se usa média global: o LightGBM trata NaN nativamente e treino e serving ficam iguais
+  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` (decisão 7 Dez)
 - [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
 
 **Domingo 6**
 
-- [ ] Implementar **time-series cross-validation** `[fb]`: `sklearn.model_selection.TimeSeriesSplit` com 5 folds e `test_size=30 dias` em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
-- [ ] Usar o CV para escolher 2-3 hiperparâmetros (`num_leaves`, `n_estimators`, `learning_rate`) — grid pequeno, sem Optuna (falta de tempo)
-- [ ] Guardar as médias históricas num `lookup_tables.pkl` (ou dentro do mesmo artefacto do MLflow) que a imagem de serving carrega; fallback para carrier/aeroporto nunca vistos (média global)
+- [x] Implementar **time-series cross-validation** `[fb]` (PR #22): folds por data (`time_folds`, ver decisão de 6 Dez), não `TimeSeriesSplit`; 5 janelas de 30 dias em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
+- [ ] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
+- [ ] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
 
 **Segunda 7**
 
 - [ ] Retreinar o modelo final com 2022 + jan-jun 2023 usando a melhor configuração do CV; validar no teste jul-dez 2023 **uma única vez**, e só depois retreinar com 2022+2023 completo para o modelo que vai para o Registry
-- [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte) e o `lookup_tables.pkl` como artefacto
+- [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte); as tabelas históricas já vão dentro do modelo
 - [ ] **Métricas com nomes exactos (contrato com o gate do Duarte, decisão 9 revista 6 dez)**: `test_macro_f1`, `test_f1_severe_delay` (avaliadas uma vez no test set jul-dez 2023 antes do retreino final), `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std`. Sem estes nomes exactos o gate rebenta.
 - [ ] Pedir ao Duarte para promover a `staging`
 
@@ -208,7 +210,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Segunda 7**
 
-- [ ] Carregar `lookup_tables.pkl` no `load_model()` (passado pelo Alex); fallback se o ficheiro não existir
+- ~~Carregar `lookup_tables.pkl` no `load_model()`~~ deixa de ser precisa: as tabelas vão dentro do pipeline e o `load_model()` fica igual (decisão 7 Dez)
 - [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
 - [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
 
@@ -319,7 +321,6 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 | Quem espera     | Por quê                                                   | De quem      |
 | --------------- | --------------------------------------------------------- | ------------ |
 | Tiago           | Schema de `predictions`/`labels` no Postgres              | Duarte       |
-| Tiago           | `lookup_tables.pkl` para carregar na API                  | Alex         |
 | Duarte          | Run final do Alex para passar pelo gate                   | Alex         |
 | Rodrigo         | `/metrics` exposto na API para o Prometheus               | Tiago        |
 | Rodrigo         | Métricas por subgrupo no Postgres para alimentar Grafana | Duarte       |
@@ -344,7 +345,7 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 
 ## Plano B
 
-- **Features históricas não acabam a tempo:** entrega-se o modelo sem elas, a CV temporal sozinha já é evidência suficiente do ponto do stor.
+- **Features históricas não acabam a tempo:** entrega-se o modelo sem elas (ficam atrás da flag `--hist-features`, desligada, sem mexer no código), a CV temporal sozinha já é evidência suficiente do ponto do stor.
 - **Drift detection não acaba:** entrega-se Prometheus + Grafana com métricas de latência, throughput, erros e macro-F1 rolling; o drift fica como limitação declarada no relatório.
 - **Alertas automáticos não acabam:** mostram-se os queries do Grafana prontos e explica-se que o destino é email/Slack.
 - **Continuous training não acaba:** fica como "projetado, não implementado" e escreve-se o diagrama. Não é obrigatório.
@@ -416,5 +417,9 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 5 Dez | **(11) Retenção Postgres**            | 90 dias nas tabelas `predictions` e `labels`; exportar para Parquet via DVC antes de truncar                        | Evita crescimento indefinido do disco partilhado com MLflow; o DVC preserva o histórico completo; para 1 mês de projeto nunca dispara mas fica demonstrado | Rodrigo    |
 | 5 Dez | **(12) Trigger de rollback**          | Só manual; procedimento em `docs/runbook.md`; testado na terça 8                                                    | Auto-rollback tem risco de loop (novo modelo mau → antigo também → CT retreina → ...); falsos positivos do alerta podem rebentar produção; humano confirma em 5 min | Grupo |
 | 6 Dez | **CV temporal: implementação dos folds** | Folds feitos por data (`pipeline.data.time_folds`), não com `TimeSeriesSplit`: 5 janelas seguidas de 30 dias, de 2023-02-01 a 2023-06-30; cada fold treina com todos os voos anteriores à sua janela (janela expansiva). Métricas no MLflow: `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std` (`--cv` no `train.py`) | O `test_size` do `TimeSeriesSplit` conta linhas e não dias (~500 mil voos por mês), por isso não dá janelas de 30 dias. As janelas acabam onde começa o teste (2023-07-01), para o teste jul–dez só ser usado uma vez, na avaliação final. A janela expansiva imita o treino real, que usa todo o histórico disponível | Alex |
+| 7 Dez | **Ablação: validação, não teste** | A ablação do `DAY_OF_MONTH` compara-se na validação jan-jun 2023 e na CV (`cv_macro_f1_mean`); sai se sem ele não piorar mais de 0,005 | O teste jul-dez só se usa uma vez, no modelo final; escolher features pelo teste é escolher pelo teste. Corrige a tarefa do Alex, que dizia jul-dez; o `docs/dados.md` já dizia validação. Modelo mais simples generaliza melhor para 2024 | Grupo |
+| 7 Dez | **Features históricas: NaN e flag** | Sem histórico (início de 2022, chaves nunca vistas, grupos com < 10 voos na janela) → NaN, igual no treino e na API; atrás de `--hist-features`, desligada por omissão até melhorar o `cv_macro_f1_mean` | Média global na API e NaN no treino dariam ao modelo valores que nunca viu; o LightGBM trata NaN nativamente, como já faz com as categóricas. A flag deixa entregar sem elas se não acabarem a tempo, sem mexer no código | Grupo |
+| 7 Dez | **Grid de hiperparâmetros** | `num_leaves` {31, 63} × `learning_rate` {0,05, 0,1} × `n_estimators` {200, 500}, 5 folds, no `dev_sample`; ganha o maior `cv_macro_f1_mean` | 40 treinos cabem no tempo que falta; com os 13 M de voos seriam horas | Grupo |
+| 7 Dez | **Tabelas históricas dentro do pipeline** | Transformer sklearn no pipeline único (tabelas calculadas no `fit`), não `lookup_tables.pkl` à parte; cai a tarefa do Tiago de o carregar no `load_model()` | O `CLAUDE.md` proíbe feature engineering fora do pipeline; modelo e tabelas ficam no mesmo artefacto e nunca se desencontram; a API não muda | Grupo |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
 | 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |
