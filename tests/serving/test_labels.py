@@ -84,3 +84,18 @@ def test_save_labels_appends_one_line_per_payload(tmp_path):
 
     ids = [r["payload"]["request_id"] for r in read_records(path)]
     assert ids == ["a", "b"]
+
+
+def test_labels_warns_when_request_id_is_missing(labels_file, caplog):
+    with caplog.at_level("WARNING", logger="serving.app"):
+        response = client.post("/labels", json=["unexpected", "list"])
+
+    assert response.status_code == 200
+    assert "no request_id" in caplog.text
+
+
+def test_labels_does_not_warn_for_documented_payload(labels_file, caplog):
+    with caplog.at_level("WARNING", logger="serving.app"):
+        client.post("/labels", json=PAYLOAD)
+
+    assert "no request_id" not in caplog.text

@@ -2,6 +2,7 @@ import logging
 
 import pandas as pd
 from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
 
 from serving.labels import save_labels
 from serving.model import load_model
@@ -56,13 +57,18 @@ async def labels(request: Request) -> dict[str, str]:
         return {"status": "ok"}
 
     summary = payload if isinstance(payload, dict) else {}
+    if not summary.get("request_id"):
+        # Still stored as it arrived, but without a request_id it cannot be
+        # joined with the predictions
+        logger.warning("labels: payload has no request_id, stored anyway")
     logger.info(
         "labels request_id=%s mode=%s",
         summary.get("request_id"),
         summary.get("mode"),
     )
     try:
-        save_labels(payload)
+        # File I/O blocks; in a thread it does not hold up /classify requests
+        await run_in_threadpool(save_labels, payload)
     except Exception:
         logger.exception("labels: could not store payload")
     return {"status": "ok"}
