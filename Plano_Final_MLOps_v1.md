@@ -193,7 +193,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
+- [x] **Verificar o endpoint no leaderboard** (feito a 7 Dez: deploy do PR #23, a porta 8080 já estava aberta, equipa registada como **Atrasados** às 15:56 UTC, Sandbox com `/classify` OK em 72 ms e `/labels` delivered): abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
   - a. `sudo ufw allow 8080/tcp` na VM2 (no checkpoint só se abriu a 8000)
   - b. correr o `build.yml` e depois o `deploy.yml`
   - c. `curl localhost:8080/health` na VM2
@@ -205,7 +205,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Domingo 6**
 
 - [ ] Guardar as predictions no Postgres com o `request_id` (sem tocar no `/classify` crítico: escrita assíncrona via `BackgroundTasks` do FastAPI, erros apanhados e logados mas nunca a bloquear a resposta)
-- [ ] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: o `/metrics` do Prometheus (ver Rodrigo) só contabiliza `mode='live'`; sandbox entra num contador separado para debug
+- [x] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: os contadores do `/metrics` têm a label `mode` (`live`, `sandbox` ou `other` para pedidos sem `mode` ou com outro valor); dashboards e alertas filtram `mode="live"`. Métricas: `laia_classify_requests_total{mode}`, `laia_flights_classified_total{mode, prediction}`, `laia_labels_received_total{mode}`, `laia_labels_store_errors_total`
 - [x] Novos testes (PR #23):
   - Formato exato do leaderboard (exemplos copiados da página do leaderboard) em `tests/serving/test_leaderboard_format.py`
   - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` ficam guardados com o modo de cada um
@@ -215,7 +215,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - [ ] Carregar `lookup_tables.pkl` no `load_model()` (passado pelo Alex); fallback se o ficheiro não existir
 - [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
-- [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
+- [x] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator` (latência, pedidos e status HTTP por endpoint; os scrapes ao próprio `/metrics` não contam)
 
 **Terça 8**
 
