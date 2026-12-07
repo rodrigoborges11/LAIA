@@ -54,15 +54,14 @@ jobs:
         id: train
         run: |
           set -e
-          cd /repo
-          # Capture run_id from training output
+          # Capture run_id from training output (tee to see logs, grep to extract run_id)
           RUN_ID=$(docker run --rm \
             -v "$PWD:/repo" -w /repo \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
             "$TRAINING_IMAGE" \
             --data "$DATA_PATH" \
-            --register 2>&1 | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
+            --register --cv 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "Training run_id: $RUN_ID"
 
@@ -73,5 +72,6 @@ jobs:
             -v "$PWD:/repo" -w /repo \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+            --entrypoint python \
             "$TRAINING_IMAGE" \
-            python -m monitoring.quality_gate "${{ steps.train.outputs.run_id }}" --promote
+            -m monitoring.quality_gate "${{ steps.train.outputs.run_id }}" --promote

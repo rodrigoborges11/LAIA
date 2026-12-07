@@ -84,6 +84,7 @@ def get_production_primary_macro_f1(
 
     Tries test_macro_f1 first (for final models), then macro_f1.
     Returns (value, metric_name) or (None, None).
+    Only catches MlflowException (alias not found); other errors bubble up.
     """
     try:
         prod_version = client.get_model_version_by_alias(model_name, "production")
@@ -94,7 +95,7 @@ def get_production_primary_macro_f1(
         if "macro_f1" in prod_metrics:
             return prod_metrics["macro_f1"], "macro_f1"
         return None, None
-    except Exception:
+    except mlflow.exceptions.MlflowException:
         return None, None
 
 
@@ -121,7 +122,9 @@ def evaluate_gate(
     )
 
     # 2. No significant regression vs production
-    if prod_f1 is not None:
+    # Only compare same metric type: test_macro_f1 vs test_macro_f1,
+    # or macro_f1 vs macro_f1
+    if prod_f1 is not None and prod_metric == run_metric:
         msg = (
             f"{run_metric}={run_macro_f1:.4f} > "
             f"production({prod_metric}={prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
@@ -129,6 +132,15 @@ def evaluate_gate(
         checks["no_regression"] = (
             run_macro_f1 > prod_f1 - REGRESSION_TOLERANCE,
             msg,
+        )
+    elif prod_f1 is not None:
+        # Different metric types (e.g., run has test_macro_f1,
+        # production has macro_f1)
+        checks["no_regression"] = (
+            True,
+            "Skipping regression check: run uses "
+            f"{run_metric}, production has {prod_metric} "
+            "(different metric types)",
         )
     else:
         checks["no_regression"] = (

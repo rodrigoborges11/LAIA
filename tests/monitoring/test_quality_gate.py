@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock
 
+import mlflow
+
 from monitoring.quality_gate import (
     ABSOLUTE_MIN,
     CV_MIN,
@@ -27,11 +29,13 @@ class MockClient:
         return self._runs.get(run_id)
 
     def get_model_version_by_alias(self, model_name: str, alias: str):
-        if alias == "production":
-            return MagicMock(version="1", run_id="prod_run")
-        if alias == "staging":
-            return MagicMock(version="2", run_id="staging_run")
-        raise Exception(f"Alias {alias} not found")
+        # Look for a version with this alias
+        for v in self._versions:
+            if alias == "production" and v.version == "1":
+                return v
+            if alias == "staging" and v.version == "2":
+                return v
+        raise mlflow.exceptions.MlflowException(f"Alias {alias} not found")
 
     def search_model_versions(self, filter_string: str):
         return self._versions
@@ -237,7 +241,10 @@ def test_evaluate_gate_final_model_uses_test_metrics():
 
 
 def test_evaluate_gate_final_model_vs_regular_production():
-    """Final model (test_*) vs production with regular macro_f1."""
+    """Final model (test_*) vs production with regular macro_f1.
+
+    Different metric types -> regression check is skipped with a message.
+    """
     run_id = "final_run"
     mock_run = MockRun(
         {
@@ -263,10 +270,10 @@ def test_evaluate_gate_final_model_vs_regular_production():
     result = evaluate_gate(run_id, client, "flight-delay-classifier")
 
     assert result.passed is True
-    # Production compared with its metric (macro_f1)
-    assert "macro_f1=0.3700" in result.checks["no_regression"][1]
-    # Run uses its metric (test_macro_f1)
-    assert "test_macro_f1=0.3800" in result.checks["no_regression"][1]
+    # Different metric types -> regression check skipped
+    assert "Skipping regression check" in result.checks["no_regression"][1]
+    assert "run uses test_macro_f1" in result.checks["no_regression"][1]
+    assert "production has macro_f1" in result.checks["no_regression"][1]
 
 
 def test_evaluate_gate_final_model_fails_absolute_min():
