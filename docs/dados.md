@@ -59,7 +59,7 @@ Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofM
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas 10 features do modelo. Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Os modelos treinados desde 7 Dez usam 9: o `DAY_OF_MONTH` sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), mas o `add_features` continua a calculá-lo, porque o modelo em produção foi guardado com uma referência a esta função e ainda o espera (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
 | Feature | Origem | Porquê | Importância (gain) |
 |---|---|---|---|
@@ -80,6 +80,7 @@ A importância vem do baseline treinado com os dados todos (soma do ganho das di
 
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
 - **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
+  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`. Sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), não do `add_features`: se a função deixasse de o calcular, o modelo em produção (que espera 10 features) deixava de conseguir prever depois do próximo deploy.
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
@@ -137,12 +138,44 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 - **Mais capacidade quase não ajuda:** o modelo maior ganha +0,002 com o dobro do tempo de treino, e o F1 de `severe` desce ligeiramente. O limite está na informação disponível antes da partida (sem meteorologia nem atrasos em cadeia), não no modelo.
 - **Candidato à promoção:** 31 folhas · 300 árvores. O desempenho é praticamente igual, com metade do custo.
 
+### Grid de hiperparâmetros com a CV temporal (7 Dez)
+
+`dev_sample`, 5 folds de 30 dias (fev–jun 2023), sem `DAY_OF_MONTH`, tag `experiment=cv_grid`. Ganha o maior `cv_macro_f1_mean`:
+
+| `num_leaves` | `learning_rate` | `n_estimators` | `cv_macro_f1_mean` | `cv_macro_f1_std` | Run |
+|---|---|---|---|---|---|
+| **63** | **0,1** | **500** | **0,3792** | **0,0112** | `409e7083` |
+| 63 | 0,05 | 500 | 0,3757 | 0,0145 | `aeb52e22` |
+| 63 | 0,1 | 200 | 0,3696 | 0,0138 | `a039d07b` |
+| 31 | 0,1 | 500 | 0,3684 | 0,0121 | `1d92b00d` |
+| 63 | 0,05 | 200 | 0,3670 | 0,0146 | `1c922e6d` |
+| 31 | 0,05 | 500 | 0,3669 | 0,0130 | `a617061d` |
+| 31 | 0,1 | 200 | 0,3647 | 0,0130 | `7d4ddd4f` |
+| 31 | 0,05 | 200 | 0,3608 | 0,0149 | `39810dbc` |
+
+- **63 · 0,1 · 500 passa a ser o valor por omissão do `train.py`.** Também é a mais estável entre meses (desvio padrão mais baixo).
+- **Corrige a conclusão de 9 Nov** ("mais capacidade quase não ajuda"): com uma única validação a diferença não se via; com 5 folds, cada aumento de folhas, passo ou árvores sobe a média, e o vencedor ganha +0,018 à configuração mais pequena. O vencedor está no limite do grid, por isso falta testar `num_leaves=127`.
+- **`num_leaves=127`** (run `33ef39ce`): 0,3800, só +0,0008 ao vencedor. Não entra; o grid já estava no patamar.
+
+### Features históricas: com e sem, nos dados completos (7 Dez)
+
+`flights.parquet`, `63 · 0,1 · 500`, 5 folds, tag `experiment=historical_features`. No `dev_sample` tinham dado +0,0023 (run `00d4e0d6`), mas aí quase todas as tabelas ficavam vazias (menos de 10 voos em 1 % dos dados).
+
+| Run | `cv_macro_f1_mean` | `cv_macro_f1_std` | Folds (fev → jun) | Validação jan–jun |
+|---|---|---|---|---|
+| **Sem** (`1b80fc7d`) | **0,3809** | **0,0088** | 0,370 · 0,382 · 0,379 · 0,378 · 0,397 | 0,3765 |
+| Com `--hist-features` (`e71ccf9f`) | 0,3769 | 0,0296 | 0,329 · 0,385 · 0,371 · 0,377 · 0,422 | 0,3532 |
+
+- **Ficam desligadas:** a média desce 0,004 em vez de subir mais de 0,005, e o modelo fica três vezes mais instável entre meses.
+- **Porquê: as tabelas congeladas envelhecem.** No treino cada voo vê os seus 30 dias anteriores, sempre frescos; na previsão vê a tabela do fim do treino. Com a tabela do mês anterior a feature ajuda (fold 5, junho com a tabela de maio: 0,422, o melhor fold de todas as runs). Com a tabela de um mês atípico prejudica (fold 1, fevereiro com a tabela de janeiro e as tempestades de inverno: 0,329). Na validação, uma só tabela de dezembro de 2022 serve seis meses e dá 0,353.
+- **Limitação do desenho, medida:** guardar as tabelas dentro do modelo torna a API independente de qualquer base de dados, mas as médias só estão frescas logo a seguir a um treino. Estas features só compensariam com retreino frequente (por exemplo, o treino contínuo disparado por drift).
+
 ## Limitações e próximos passos
 
 - **Informação limitada:** só se usa o horário. A meteorologia e os atrasos do voo anterior do mesmo avião explicam boa parte dos atrasos, mas não se sabem antes da partida, ou não vêm no pedido da avaliação.
-- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Testar sem `DAY_OF_MONTH` (ver acima).
+- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Por isso o `DAY_OF_MONTH` saiu (ver acima).
 - **Experiências a seguir:**
-  - sem `DAY_OF_MONTH`;
+  - ~~sem `DAY_OF_MONTH`~~ (feito: saiu, 7 Dez);
   - sem `DISTANCE` e `CRS_ELAPSED_TIME`;
   - com e sem pesos por classe;
   - features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora);
