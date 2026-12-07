@@ -2,18 +2,23 @@
 
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
+uv run python -m pipeline.train --experiment feature_ablation --drop DAY_OF_MONTH
+uv run python -m pipeline.train --cv
 """
 
 import argparse
+import re
 import subprocess
 import time
+from pathlib import Path
 
 import pandas as pd
 
 from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
+from pipeline.cv import cross_validate
 from pipeline.data import temporal_split
-from pipeline.features import CATEGORICAL, INPUT_COLUMNS
+from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
 
@@ -27,6 +32,23 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--val-start", default="2023-01-01")
     p.add_argument("--test-start", default="2023-07-01")
     p.add_argument("--register", action="store_true", help="regista no registry")
+    p.add_argument(
+        "--drop",
+        nargs="+",
+        default=[],
+        choices=CATEGORICAL + NUMERIC,
+        help="features a tirar (ablação), ex.: --drop DAY_OF_MONTH",
+    )
+    p.add_argument(
+        "--experiment",
+        default="baseline",
+        help="nome da comparação, para filtrar no MLflow (params.experiment)",
+    )
+    p.add_argument(
+        "--cv",
+        action="store_true",
+        help="CV temporal: 5 folds de 30 dias antes de --test-start (métricas cv_*)",
+    )
     return p.parse_args(argv)
 
 
@@ -38,6 +60,19 @@ def git_sha() -> str | None:
         return out.stdout.strip() or None
     except OSError:  # no git in the image (Docker)
         return None
+
+
+def dvc_version(data: str) -> str | None:
+    """md5 that DVC recorded for the data file, or None if it isn't DVC-tracked.
+
+    It is the version in the .dvc pointer: a local file changed without
+    `dvc add` would not match it.
+    """
+    pointer = Path(f"{data}.dvc")
+    if not pointer.exists():  # e.g. dev_sample.parquet
+        return None
+    match = re.search(r"md5: (\w+)", pointer.read_text())
+    return match.group(1) if match else None
 
 
 def api_like(x: pd.DataFrame) -> pd.DataFrame:
@@ -61,7 +96,7 @@ def main(argv=None) -> None:
             "learning_rate": args.learning_rate,
             "num_leaves": args.num_leaves,
         }
-    model = build_pipeline(args.model, **params)
+    model = build_pipeline(args.model, drop=args.drop, **params)
 
     start = time.perf_counter()
     model.fit(train[INPUT_COLUMNS], train["target"].astype(str))
@@ -70,6 +105,10 @@ def main(argv=None) -> None:
     y_pred = model.predict(val[INPUT_COLUMNS])
     metrics, figure = compute_classification_metrics(val["target"].astype(str), y_pred)
     metrics["fit_seconds"] = fit_seconds
+    if args.cv:
+        metrics |= cross_validate(
+            df, args.model, drop=args.drop, end=args.test_start, **params
+        )
 
     sample = api_like(val[INPUT_COLUMNS].head(100))
     run_id = log_training_run(
@@ -78,8 +117,12 @@ def main(argv=None) -> None:
             "model": args.model,
             "data": args.data,
             "features": ",".join(INPUT_COLUMNS),
+            "drop": ",".join(args.drop) or "none",
+            # A param, not a tag: log_training_run (common/) takes no extra tags.
+            "experiment": args.experiment,
             "n_train": len(train),
             "n_val": len(val),
+            "cv": args.cv,
             **params,
         },
         metrics=metrics,
@@ -87,6 +130,7 @@ def main(argv=None) -> None:
         x_sample=sample,
         y_sample=model.predict(sample),
         git_sha=git_sha(),
+        dvc_data_version=dvc_version(args.data),
         split_info={"val_start": args.val_start, "test_start": args.test_start},
         register_model=args.register,
         skops_trusted_types=SKOPS_TRUSTED_TYPES,
