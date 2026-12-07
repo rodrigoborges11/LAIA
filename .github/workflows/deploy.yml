@@ -27,6 +27,20 @@ jobs:
       - name: Pull latest image
         run: docker pull ghcr.io/${{ github.repository_owner }}/laia-serving:latest
 
+      # The labels from /labels live on the VM, not in the container, so they
+      # survive each redeploy. The API runs as uid 1000 (user "app" in the
+      # image): the folder must belong to that uid, or nothing gets written.
+      # The chown runs in a throwaway container, so the runner needs no sudo.
+      - name: Prepare labels folder
+        run: |
+          mkdir -p "$LABELS_DIR"
+          docker run --rm --user root --entrypoint chown \
+            -v "$LABELS_DIR:/data" \
+            ghcr.io/${{ github.repository_owner }}/laia-serving:latest \
+            1000:1000 /data
+        env:
+          LABELS_DIR: /home/admin/laia-labels
+
       - name: Restart container
         run: |
           docker stop laia-serving 2>/dev/null || true
@@ -37,6 +51,7 @@ jobs:
             --name laia-serving \
             --restart unless-stopped \
             -p 8080:8000 \
+            -v /home/admin/laia-labels:/tmp/laia \
             ghcr.io/${{ github.repository_owner }}/laia-serving:latest
 
       - name: Prune old images
