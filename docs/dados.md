@@ -155,7 +155,20 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 
 - **63 · 0,1 · 500 passa a ser o valor por omissão do `train.py`.** Também é a mais estável entre meses (desvio padrão mais baixo).
 - **Corrige a conclusão de 9 Nov** ("mais capacidade quase não ajuda"): com uma única validação a diferença não se via; com 5 folds, cada aumento de folhas, passo ou árvores sobe a média, e o vencedor ganha +0,018 à configuração mais pequena. O vencedor está no limite do grid, por isso falta testar `num_leaves=127`.
-- **Features históricas** (`experiment=historical_features`, mesma configuração): +0,0023 no `dev_sample` (0,3815 contra 0,3792, run `00d4e0d6`), abaixo da margem de 0,005. Com 1 % dos voos quase nenhuma rota ou origem×hora chega aos 10 voos na janela; a decisão fica para as runs nos dados completos.
+- **`num_leaves=127`** (run `33ef39ce`): 0,3800, só +0,0008 ao vencedor. Não entra; o grid já estava no patamar.
+
+### Features históricas: com e sem, nos dados completos (7 Dez)
+
+`flights.parquet`, `63 · 0,1 · 500`, 5 folds, tag `experiment=historical_features`. No `dev_sample` tinham dado +0,0023 (run `00d4e0d6`), mas aí quase todas as tabelas ficavam vazias (menos de 10 voos em 1 % dos dados).
+
+| Run | `cv_macro_f1_mean` | `cv_macro_f1_std` | Folds (fev → jun) | Validação jan–jun |
+|---|---|---|---|---|
+| **Sem** (`1b80fc7d`) | **0,3809** | **0,0088** | 0,370 · 0,382 · 0,379 · 0,378 · 0,397 | 0,3765 |
+| Com `--hist-features` (`e71ccf9f`) | 0,3769 | 0,0296 | 0,329 · 0,385 · 0,371 · 0,377 · 0,422 | 0,3532 |
+
+- **Ficam desligadas:** a média desce 0,004 em vez de subir mais de 0,005, e o modelo fica três vezes mais instável entre meses.
+- **Porquê: as tabelas congeladas envelhecem.** No treino cada voo vê os seus 30 dias anteriores, sempre frescos; na previsão vê a tabela do fim do treino. Com a tabela do mês anterior a feature ajuda (fold 5, junho com a tabela de maio: 0,422, o melhor fold de todas as runs). Com a tabela de um mês atípico prejudica (fold 1, fevereiro com a tabela de janeiro e as tempestades de inverno: 0,329). Na validação, uma só tabela de dezembro de 2022 serve seis meses e dá 0,353.
+- **Limitação do desenho, medida:** guardar as tabelas dentro do modelo torna a API independente de qualquer base de dados, mas as médias só estão frescas logo a seguir a um treino. Estas features só compensariam com retreino frequente (por exemplo, o treino contínuo disparado por drift).
 
 ## Limitações e próximos passos
 
