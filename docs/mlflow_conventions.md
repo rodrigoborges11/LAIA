@@ -30,15 +30,21 @@ Lê métricas da run MLflow (`test_macro_f1`, `test_f1_severe_delay`, `cv_fold_1
 
 ## Promoção para Production (Automática Condicional)
 
-Promoção a `production` é **automática condicional** (Opção C do plano):
+Promoção a `production` é **automática condicional** (Opção C do plano, revista 7 Dez):
 
 1. Contract tests do container `staging` na VM1:8001 passam (health, classify, latência, robustez)
 2. `test_macro_f1_staging > test_macro_f1_production + 0.005` (ganho mínimo real)
 3. **Nenhum alerta ativo** em production no Prometheus
 
-Se **qualquer** condição falhar → pede aprovação manual via GitHub Environment `production`.
+Se **todas** passarem → promove automaticamente: a imagem `:staging` que passou é retagada como `:production` (não é rebuild), o modelo recebe alias `@production`.
+
+Se **qualquer** falhar → produção mantém-se. Para promover à mesma (dados mais frescos, fix de leakage), corre-se o workflow `promote.yml` à mão com `force=true` (só quem tem write access no repo; o run regista quem fez).
+
+**Mesmo modelo** (staging e production são a mesma versão): só código ou imagem mudou; contract tests são o check e promove automaticamente.
 
 Rollback é **sempre manual**: `promote_model.py --to-alias production --version <anterior>` + redeploy via `deploy.yml`. Procedimento em `docs/runbook.md`.
+
+> **Nota (fallback)**: enquanto as runs de produção não tiverem `test_macro_f1` (ex.: v4 actual só tem `macro_f1` no validação jan-jun), o gate e o `promotion.py` usam `macro_f1` para a comparação. Quando a run final logar `test_macro_f1`, a comparação muda para esse.
 
 ## Tags Obrigatórias em Cada Run
 
@@ -50,7 +56,8 @@ Rollback é **sempre manual**: `promote_model.py --to-alias production --version
 | `split.val_start` | Parâmetro de treino | `2023-01-01` |
 | `split.test_start` | Parâmetro de treino | `2023-07-01` |
 | `final` | Modelo final para produção | `true` / `false` |
-| `experiment` | Tipo de experiência (param, não tag) | `baseline` / `feature_ablation` / `cv_tuning` |
+
+**Param (não tag)**: `experiment` — tipo de experiência: `baseline`, `feature_ablation`, `cv_grid`, `historical_features`
 
 ## Métricas Registadas em Cada Run
 
@@ -73,7 +80,7 @@ Rollback é **sempre manual**: `promote_model.py --to-alias production --version
 
 ### Artefactos
 - `confusion_matrix.png` — matriz de confusão
-- `lookup_tables.pkl` — médias históricas para features (quando aplicável)
+- Tabelas históricas dentro do pipeline (HistoryFeatures, quando `--hist-features`)
 - Modelo serializado via skops (pipeline completo: features + LightGBM)
 
 ## Convenções de Nomenclatura
@@ -88,10 +95,9 @@ Rollback é **sempre manual**: `promote_model.py --to-alias production --version
 1. Treinar com CV temporal (`--cv`) → regista run com tags + métricas CV + subgroup + experiment (param)
 2. `python -m monitoring.quality_gate <run_id> --promote` → promove a staging se gate passa
 3. CI faz deploy automático de `:staging` na VM1:8001 + contract tests (health, classify, latência, robustez)
-4. Se contract tests passam + `test_macro_f1` ganho > 0.005 + sem alertas → auto-promove a production
-5. Caso contrário → aprovação manual no GitHub Environment `production`
-6. Build da imagem `:production` com modelo promovido → GHCR
-7. Deploy na VM2:8080 via `deploy.yml`
+4. Se contract tests passam + `test_macro_f1` ganho > 0.005 + sem alertas → auto-promove a production (retag `:staging` → `:production`, alias `@production`)
+5. Caso contrário → produção mantém-se; para forçar, corre `promote.yml` com `force=true` (write access)
+6. Deploy na VM2:8080 via `deploy.yml` (imagem `:production` já existe)
 
 ## Comandos Úteis
 
@@ -114,3 +120,4 @@ uv run python -m monitoring.subgroup_metrics --log-to-mlflow --run-id <run_id>
 # Rolling F1 para Prometheus (cron job)
 uv run python -m monitoring.compute_rolling_f1 --mode live
 ```
+
