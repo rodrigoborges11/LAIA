@@ -37,6 +37,7 @@ def test_metrics_evaluation():
         "f1_on_time",
         "f1_moderate_delay",
         "f1_severe_delay",
+        "accuracy",
     ):
         assert key in metrics
         assert 0.0 <= metrics[key] <= 1.0
