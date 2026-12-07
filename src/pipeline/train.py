@@ -2,7 +2,7 @@
 
 uv run python -m pipeline.train --model dummy
 uv run python -m pipeline.train --data data/processed/flights.parquet --register
-uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
+uv run python -m pipeline.train --drop DAY_OF_MONTH DISTANCE  # ablação de DISTANCE
 uv run python -m pipeline.train --cv
 uv run python -m pipeline.train --cv --hist-features
 """
@@ -27,18 +27,21 @@ def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--data", default="data/processed/dev_sample.parquet")
     p.add_argument("--model", choices=["lightgbm", "dummy"], default="lightgbm")
-    p.add_argument("--n-estimators", type=int, default=300)
-    p.add_argument("--learning-rate", type=float, default=0.05)
-    p.add_argument("--num-leaves", type=int, default=31)
+    p.add_argument("--n-estimators", type=int, default=500)
+    p.add_argument("--learning-rate", type=float, default=0.1)
+    p.add_argument("--num-leaves", type=int, default=63)
     p.add_argument("--val-start", default="2023-01-01")
     p.add_argument("--test-start", default="2023-07-01")
     p.add_argument("--register", action="store_true", help="regista no registry")
     p.add_argument(
         "--drop",
-        nargs="+",
-        default=[],
+        nargs="*",
+        # Out by the ablation of 7 Dec; dropped here, not in add_features, so
+        # the model already in production keeps working with the new code.
+        default=["DAY_OF_MONTH"],
         choices=CATEGORICAL + NUMERIC,
-        help="features a tirar (ablação), ex.: --drop DISTANCE",
+        help="features a tirar (por omissão DAY_OF_MONTH; --drop sem nada "
+        "não tira nenhuma; para tirar mais, repetir: --drop DAY_OF_MONTH DISTANCE)",
     )
     p.add_argument(
         "--experiment",

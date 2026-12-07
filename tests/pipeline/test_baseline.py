@@ -7,7 +7,7 @@ import skops.io
 from pipeline.data import CLASSES
 from pipeline.features import INPUT_COLUMNS
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
-from pipeline.train import api_like, dvc_version
+from pipeline.train import api_like, dvc_version, parse_args
 
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
@@ -67,3 +67,19 @@ def test_dvc_version_reads_md5_from_pointer(tmp_path):
 def test_dummy_predicts_most_frequent_class():
     pipe, df = _fit("dummy")
     assert set(pipe.predict(df[INPUT_COLUMNS])) == {"on_time"}
+
+
+def test_models_without_drop_keep_all_features_for_production():
+    # The model in production was trained before DAY_OF_MONTH left and was
+    # saved with a reference to add_features: the current code must still
+    # give it the same 10 features, or /classify breaks after a deploy.
+    pipe, df = _fit("lightgbm", n_estimators=20)
+    assert "DAY_OF_MONTH" in pipe[-1].feature_name_
+    assert len(pipe.predict(df[INPUT_COLUMNS].head(5))) == 5
+
+
+def test_training_defaults_follow_the_ablation_and_the_grid():
+    args = parse_args([])
+    assert args.drop == ["DAY_OF_MONTH"]  # ablation of 7 Dec
+    assert (args.num_leaves, args.learning_rate, args.n_estimators) == (63, 0.1, 500)
+    assert parse_args(["--drop"]).drop == []  # keep every feature
