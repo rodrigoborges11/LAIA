@@ -1,11 +1,25 @@
 name: Build
 
+# Serving image with the @staging model baked in, tagged :staging. It goes to
+# the staging container on VM1 (promote.yml) and only becomes :production
+# after the contract tests pass. Runs after each training on main, or by hand
+# to ship API changes with the current model.
 on:
+  workflow_run:
+    workflows: ["Train"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
+
+# One model release at a time: Build and Promote share this group
+concurrency:
+  group: model-release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: [self-hosted, vm1]
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
 
     permissions:
       contents: read
@@ -21,8 +35,8 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Download production model
-        run: uv run python scripts/download_model.py --alias production --dst model
+      - name: Download staging model
+        run: uv run python scripts/download_model.py --alias staging --dst model
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -38,5 +52,5 @@ jobs:
           file: docker/serving.Dockerfile
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/laia-serving:latest
+            ghcr.io/${{ github.repository_owner }}/laia-serving:staging
             ghcr.io/${{ github.repository_owner }}/laia-serving:${{ github.sha }}

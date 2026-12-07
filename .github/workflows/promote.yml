@@ -1,0 +1,127 @@
+name: Promote
+
+# Staging -> production (decision 9, revised 6 Dec):
+# 1. the :staging image runs in the staging container on VM1:8001
+# 2. contract tests against it over HTTP (serving/contract_tests.py)
+# 3. common/promotion.py decides: automatic if staging beats production by
+#    more than 0.005 and there is no active alert, otherwise a person approves
+#    in the GitHub Environment `production`
+# 4. the image is tagged :production and the model gets the @production alias;
+#    deploy.yml then ships it to VM2
+on:
+  workflow_run:
+    workflows: ["Build"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: model-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/laia-serving
+  TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+  # MLflow runs on this same VM
+  MLFLOW_TRACKING_URI: http://localhost:5000
+
+jobs:
+  staging:
+    runs-on: [self-hosted, vm1]
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      auto: ${{ steps.decide.outputs.auto }}
+      staging_version: ${{ steps.decide.outputs.staging_version }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull images
+        run: |
+          docker pull "$IMAGE:staging"
+          docker pull "$TRAINING_IMAGE"
+
+      - name: Restart staging container
+        env:
+          GHCR_OWNER: ${{ github.repository_owner }}
+        run: docker compose -f docker/staging.compose.yml up -d --force-recreate
+
+      - name: Wait until healthy
+        run: |
+          for _ in $(seq 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' laia-serving-staging)
+            echo "staging: $status"
+            [ "$status" = healthy ] && exit 0
+            sleep 3
+          done
+          docker logs --tail 50 laia-serving-staging
+          exit 1
+
+      # Run in the training image (it has Python and the dependencies), with
+      # the checked-out code, so the runner only needs Docker
+      - name: Contract tests
+        run: |
+          docker run --rm --network host \
+            -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
+            --entrypoint python "$TRAINING_IMAGE" \
+            -m serving.contract_tests --url http://localhost:8001
+
+      - name: Decide automatic or manual promotion
+        id: decide
+        run: |
+          docker run --rm --network host \
+            -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
+            -e MLFLOW_TRACKING_URI \
+            --entrypoint python "$TRAINING_IMAGE" \
+            -m common.promotion | tee decision.txt
+          grep -E '^(auto|staging_version)=' decision.txt >> "$GITHUB_OUTPUT"
+          echo "### Promotion: $(grep '^reason=' decision.txt | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Same steps twice: GitHub only asks for approval on a job that names the
+  # environment, so the manual path is a separate job
+  promote-auto:
+    needs: staging
+    if: ${{ needs.staging.outputs.auto == 'true' }}
+    runs-on: [self-hosted, vm1]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote to production
+        run: scripts/promote_to_production.sh "${{ needs.staging.outputs.staging_version }}"
+
+  promote-manual:
+    needs: staging
+    if: ${{ needs.staging.outputs.auto != 'true' }}
+    runs-on: [self-hosted, vm1]
+    environment: production
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote to production
+        run: scripts/promote_to_production.sh "${{ needs.staging.outputs.staging_version }}"
