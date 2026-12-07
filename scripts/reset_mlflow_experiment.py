@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 import mlflow
 from mlflow.tracking import MlflowClient
 
-DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
+DEFAULT_TRACKING_URI = "http://10.17.0.236:5000"
 DEFAULT_EXPERIMENT_NAME = "flight-delay-severity"
 
 
