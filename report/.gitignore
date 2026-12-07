@@ -1,0 +1,13 @@
+# LaTeX auxiliary files — only main.tex, references.bib and figures/ matter
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.pdf

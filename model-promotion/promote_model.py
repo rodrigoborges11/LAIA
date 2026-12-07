@@ -4,7 +4,7 @@ import os
 from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
-DEFAULT_TRACKING_URI = "http://10.17.0.204:5000"
+DEFAULT_TRACKING_URI = "http://10.17.0.236:5000"
 
 
 def _is_missing_model_resource(exc: MlflowException) -> bool:

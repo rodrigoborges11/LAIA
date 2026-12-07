@@ -13,17 +13,20 @@ BTS_DATE_FORMATS = ("%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y")
 class FlightRecord(BaseModel):
     """One flight, with the original BTS column names.
 
-    Only information known before the scheduled departure. The split between
-    required and optional fields is provisional until the model features are
-    defined. Fields the model does not use are ignored.
+    Only information known before the scheduled departure. Fields the model
+    does not use are ignored.
+
+    The leaderboard may send null in any field, so the four key fields must be
+    present but can be null: one incomplete flight must not fail the whole
+    batch. The model gets a missing value and still returns a class for it.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    FL_DATE: date
-    OP_UNIQUE_CARRIER: str
-    ORIGIN: str
-    DEST: str
+    FL_DATE: date | None
+    OP_UNIQUE_CARRIER: str | None
+    ORIGIN: str | None
+    DEST: str | None
     CRS_DEP_TIME: int | None = None
     CRS_ARR_TIME: int | None = None
     CRS_ELAPSED_TIME: float | None = None
@@ -45,7 +48,24 @@ class FlightRecord(BaseModel):
         return value  # anything else is left for pydantic to validate
 
 
+# The values the leaderboard documents. Anything else is still accepted, so an
+# unexpected value never fails a scored batch, but it is not live traffic.
+KNOWN_MODES = ("sandbox", "live")
+
+
 class ClassifyRequest(BaseModel):
+    """A batch from the leaderboard.
+
+    request_id links the predictions to the labels that arrive later on
+    /labels. mode tells test traffic (sandbox, January 2024, never scored)
+    from scored traffic (live); only live may feed monitoring and drift.
+    Both are optional so that manual requests without them still work, and
+    mode takes any string: a value outside KNOWN_MODES is logged, not
+    rejected, and only "live" may count as live traffic.
+    """
+
+    request_id: str | None = None
+    mode: str | None = None
     instances: list[FlightRecord] = Field(min_length=1)
 
 

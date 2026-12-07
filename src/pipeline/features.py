@@ -22,8 +22,11 @@ NUMERIC = [
 ]
 
 
-def add_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Raw BTS columns (training data or API request) -> model features."""
+def add_features(df: pd.DataFrame, drop: list[str] | None = None) -> pd.DataFrame:
+    """Raw BTS columns (training data or API request) -> model features.
+
+    `drop` removes features for ablation runs, e.g. ["DAY_OF_MONTH"].
+    """
     date = pd.to_datetime(df["FL_DATE"])
     return pd.DataFrame(
         {
@@ -39,4 +42,4 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
             "CRS_ELAPSED_TIME": pd.to_numeric(df["CRS_ELAPSED_TIME"]),
         },
         index=df.index,
-    )
+    ).drop(columns=drop or [])
