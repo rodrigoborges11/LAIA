@@ -80,7 +80,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows: `train.yml` (merge na `main`) → modelo em `staging`; `build.yml` (manual, modelo `production`) → `deploy.yml`. A cadeia ainda não está ligada de ponta a ponta (ver tarefa "Ligar a cadeia CI/CD" do Rodrigo)
+- Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` (imagem `:staging`) → `promote.yml` (staging na VM1:8001 + contract tests → `production`) → `deploy.yml` (`:production` na VM2). Falta ligar o quality gate do Duarte no `train.yml`
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -246,14 +246,14 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Domingo 6**
 
-- [ ] **Ligar a cadeia CI/CD de ponta a ponta**: hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
+- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; falta só o passo do gate, à espera do PR #30): hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
   `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
   - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
-  - `promote_staging.yml` (tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
+  - `promote.yml` (o `promote_staging.yml` da tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
   - `deploy.yml` corre depois do `promote_staging.yml` (em vez de depois do `build.yml`)
   - `ci.yml` deixa de correr duas vezes em cada PR: tirar o trigger `push:` e ficar só com `pull_request`
   - Depende de: quality gate do Duarte (PR #30); porta 8080 no `deploy.yml` (PR #23 do Tiago)
-- [ ] **Staging deployado `[fb]`**: compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
+- [x] **Staging deployado `[fb]`** (7 Dez; workflow `promote.yml`, contract tests em `src/serving/contract_tests.py` em vez de `.sh`, testados na CI; a comparação usa `macro_f1` até o Alex gravar `test_macro_f1`, e os alertas só entram quando houver Alertmanager, via `ALERTMANAGER_URL`): compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
   - `docker pull ghcr.io/.../laia-serving:staging` na VM1 (imagem gerada pelo `build.yml`, ver tarefa anterior)
   - Reinicia o container de staging
   - Corre `scripts/staging_contract_tests.sh` contra `http://localhost:8001`:
@@ -264,7 +264,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - As 3 classes aparecem na saída (não está a degenerar para uma só)
     - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
   - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
-- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
+- [x] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
 
 **Segunda 7**
 
@@ -432,6 +432,7 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 7 Dez | **Features históricas: NaN e flag** | Sem histórico (início de 2022, chaves nunca vistas, grupos com < 10 voos na janela) → NaN, igual no treino e na API; atrás de `--hist-features`, desligada por omissão até melhorar o `cv_macro_f1_mean` | Média global na API e NaN no treino dariam ao modelo valores que nunca viu; o LightGBM trata NaN nativamente, como já faz com as categóricas. A flag deixa entregar sem elas se não acabarem a tempo, sem mexer no código | Grupo |
 | 7 Dez | **Grid de hiperparâmetros** | `num_leaves` {31, 63} × `learning_rate` {0,05, 0,1} × `n_estimators` {200, 500}, 5 folds, no `dev_sample`; ganha o maior `cv_macro_f1_mean` | 40 treinos cabem no tempo que falta; com os 13 M de voos seriam horas | Grupo |
 | 7 Dez | **Tabelas históricas dentro do pipeline** | Transformer sklearn no pipeline único (tabelas calculadas no `fit`), não `lookup_tables.pkl` à parte; cai a tarefa do Tiago de o carregar no `load_model()` | O `CLAUDE.md` proíbe feature engineering fora do pipeline; modelo e tabelas ficam no mesmo artefacto e nunca se desencontram; a API não muda | Grupo |
+| 7 Dez | **Promoção a production: casos extra** | Mesma versão do modelo em staging e production (só mudou código ou imagem) → automática, os contract tests são a verificação; sem métrica em comum para comparar → aprovação manual; sem Alertmanager → alertas não verificados, dito no resumo da run | Sem isto, uma mudança só na API (ex.: PR do Tiago) ficava sempre à espera de aprovação, porque o ganho de macro-F1 é 0; comparar métricas diferentes (teste vs validação) daria uma decisão sem sentido | Rodrigo |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
 | 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |
 | 6 Dez | **Porta da API em produção**          | Host 8080 → container 8000 (`-p 8080:8000`)                                                                          | A porta 8000 está bloqueada nas VMs 10.17.0.x (email do leaderboard); o container continua a escutar na 8000, só muda a porta exposta | Tiago |
