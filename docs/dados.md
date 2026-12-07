@@ -59,7 +59,7 @@ Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofM
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela no baseline, 9 desde que o `DAY_OF_MONTH` saiu (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Os modelos treinados desde 7 Dez usam 9: o `DAY_OF_MONTH` sai pelo `--drop` por omissão do `train.py`, mas o `add_features` continua a calculá-lo, porque o modelo em produção foi guardado com uma referência a esta função e ainda o espera (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
 | Feature | Origem | Porquê | Importância (gain) |
 |---|---|---|---|
@@ -80,7 +80,7 @@ A importância vem do baseline treinado com os dados todos (soma do ganho das di
 
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
 - **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
-  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`.
+  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`. Sai pelo `--drop` por omissão do `train.py`, não do `add_features`: se a função deixasse de o calcular, o modelo em produção (que espera 10 features) deixava de conseguir prever depois do próximo deploy.
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
@@ -137,6 +137,25 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 - **Mais dados ajudam:** de 1 % para os dados todos, +0,015.
 - **Mais capacidade quase não ajuda:** o modelo maior ganha +0,002 com o dobro do tempo de treino, e o F1 de `severe` desce ligeiramente. O limite está na informação disponível antes da partida (sem meteorologia nem atrasos em cadeia), não no modelo.
 - **Candidato à promoção:** 31 folhas · 300 árvores. O desempenho é praticamente igual, com metade do custo.
+
+### Grid de hiperparâmetros com a CV temporal (7 Dez)
+
+`dev_sample`, 5 folds de 30 dias (fev–jun 2023), sem `DAY_OF_MONTH`, tag `experiment=cv_grid`. Ganha o maior `cv_macro_f1_mean`:
+
+| `num_leaves` | `learning_rate` | `n_estimators` | `cv_macro_f1_mean` | `cv_macro_f1_std` | Run |
+|---|---|---|---|---|---|
+| **63** | **0,1** | **500** | **0,3792** | **0,0112** | `409e7083` |
+| 63 | 0,05 | 500 | 0,3757 | 0,0145 | `aeb52e22` |
+| 63 | 0,1 | 200 | 0,3696 | 0,0138 | `a039d07b` |
+| 31 | 0,1 | 500 | 0,3684 | 0,0121 | `1d92b00d` |
+| 63 | 0,05 | 200 | 0,3670 | 0,0146 | `1c922e6d` |
+| 31 | 0,05 | 500 | 0,3669 | 0,0130 | `a617061d` |
+| 31 | 0,1 | 200 | 0,3647 | 0,0130 | `7d4ddd4f` |
+| 31 | 0,05 | 200 | 0,3608 | 0,0149 | `39810dbc` |
+
+- **63 · 0,1 · 500 passa a ser o valor por omissão do `train.py`.** Também é a mais estável entre meses (desvio padrão mais baixo).
+- **Corrige a conclusão de 9 Nov** ("mais capacidade quase não ajuda"): com uma única validação a diferença não se via; com 5 folds, cada aumento de folhas, passo ou árvores sobe a média, e o vencedor ganha +0,018 à configuração mais pequena. O vencedor está no limite do grid, por isso falta testar `num_leaves=127`.
+- **Features históricas** (`experiment=historical_features`, mesma configuração): +0,0023 no `dev_sample` (0,3815 contra 0,3792, run `00d4e0d6`), abaixo da margem de 0,005. Com 1 % dos voos quase nenhuma rota ou origem×hora chega aos 10 voos na janela; a decisão fica para as runs nos dados completos.
 
 ## Limitações e próximos passos
 
