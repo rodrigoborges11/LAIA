@@ -73,7 +73,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - Modelo baseline LightGBM: macro-F1 0,380 na validação jan-jun 2023 (referência 0,292)
 - Pipeline único (pré-processamento + modelo) registado no MLflow com aliases `staging` e `production`
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
-- API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8000`)
+- API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
 - Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` → `deploy.yml`
 - Dados versionados com DVC, remote SSH na VM1
@@ -193,18 +193,23 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK`; `/labels` ainda a dar erro até ser implementado — ok
-- [ ] **`POST /labels` endpoint** `[fb-leaderboard]`: recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard. **Labels órfãos (decisão 10)**: se o `request_id` não tem predição correspondente em `monitoring.predictions` (ex.: reiniciámos a API entretanto), persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa, e os labels órfãos continuam úteis para o `dvc_ingest.yml` e para o treino futuro. **Pré-requisito (decisão 9 revista 6 dez)**: a persistência dos labels `mode='live'` é o que vai permitir ao gate migrar de `test_macro_f1` para `rolling_f1_live_24h`; quanto mais cedo os dados forem fluindo, mais cedo temos sinal real para a comparação de promoção.
-- [ ] Extender `ClassifyRequest` para aceitar `mode: Literal["sandbox", "live"]` (obrigatório conforme o email) e `request_id`
+- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
+  - a. `sudo ufw allow 8080/tcp` na VM2 (no checkpoint só se abriu a 8000)
+  - b. correr o `build.yml` e depois o `deploy.yml`
+  - c. `curl localhost:8080/health` na VM2
+  - d. voltar a registar o endpoint com `http://10.17.0.240:8080/classify`
+  - e. confirmar na tabela Sandbox o `/classify` a `OK` e o `/labels` a `delivered`
+- [x] **`POST /labels` endpoint** `[fb-leaderboard]` (PR #23; por agora grava cada entrega num JSONL na VM2, em `/home/admin/laia-labels`, montado no container para sobreviver aos deploys; a escrita no Postgres fica com a tarefa de domingo): recebe `{request_id, mode, labels: [...], outcomes: [{ARR_DELAY, ARR_TIME, TAXI_IN, CAUSE, ...}, ...]}`; devolve `HTTP 200`. Persiste tudo (schema do Duarte); nunca falha o pedido se a persistência falhar — regista em log e devolve 200 à mesma, para não ficar fora do leaderboard. **Labels órfãos (decisão 10)**: se o `request_id` não tem predição correspondente em `monitoring.predictions` (ex.: reiniciámos a API entretanto), persistir à mesma na tabela `labels`; a view `prediction_vs_label` só junta o que casa, e os labels órfãos continuam úteis para o `dvc_ingest.yml` e para o treino futuro. **Pré-requisito (decisão 9 revista 6 dez)**: a persistência dos labels `mode='live'` é o que vai permitir ao gate migrar de `test_macro_f1` para `rolling_f1_live_24h`; quanto mais cedo os dados forem fluindo, mais cedo temos sinal real para a comparação de promoção.
+- [x] Extender `ClassifyRequest` para aceitar `mode` e `request_id` (PR #23). Os dois são **opcionais**, para os pedidos manuais continuarem a funcionar; o `mode` aceita qualquer texto e um valor que não seja `sandbox` nem `live` só gera um aviso no log, para nunca falhar um lote do leaderboard. Só `live` conta como tráfego live
 
 **Domingo 6**
 
 - [ ] Guardar as predictions no Postgres com o `request_id` (sem tocar no `/classify` crítico: escrita assíncrona via `BackgroundTasks` do FastAPI, erros apanhados e logados mas nunca a bloquear a resposta)
 - [ ] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: o `/metrics` do Prometheus (ver Rodrigo) só contabiliza `mode='live'`; sandbox entra num contador separado para debug
-- [ ] Novos testes:
-  - Formato exato do leaderboard (exemplo copiado do email) em `tests/serving/test_leaderboard_format.py`
-  - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` vão para "contadores" diferentes
-  - `/classify` responde em menos de 30 s para batch de 1000 voos (teste de latência)
+- [x] Novos testes (PR #23):
+  - Formato exato do leaderboard (exemplos copiados da página do leaderboard) em `tests/serving/test_leaderboard_format.py`
+  - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` ficam guardados com o modo de cada um
+  - `/classify` responde a um lote de 1000 voos (na imagem Docker: 0,04 s, limite 30 s)
 
 **Segunda 7**
 
@@ -411,4 +416,7 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 6 Dez | **CV temporal: implementação dos folds** | Folds feitos por data (`pipeline.data.time_folds`), não com `TimeSeriesSplit`: 5 janelas seguidas de 30 dias, de 2023-02-01 a 2023-06-30; cada fold treina com todos os voos anteriores à sua janela (janela expansiva). Métricas no MLflow: `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std` (`--cv` no `train.py`) | O `test_size` do `TimeSeriesSplit` conta linhas e não dias (~500 mil voos por mês), por isso não dá janelas de 30 dias. As janelas acabam onde começa o teste (2023-07-01), para o teste jul–dez só ser usado uma vez, na avaliação final. A janela expansiva imita o treino real, que usa todo o histórico disponível | Alex |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
 | 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |
+| 6 Dez | **Porta da API em produção**          | Host 8080 → container 8000 (`-p 8080:8000`)                                                                          | A porta 8000 está bloqueada nas VMs 10.17.0.x (email do leaderboard); o container continua a escutar na 8000, só muda a porta exposta | Tiago |
+| 6 Dez | **`mode` no `/classify`**             | Opcional e aceita qualquer texto; um valor fora de `sandbox`/`live` só gera aviso no log; só `live` conta para monitorização | Um 422 por um valor inesperado faria perder um lote inteiro do leaderboard; opcional para os pedidos manuais (curl, testes) continuarem a funcionar | Tiago + Rodrigo |
+| 6 Dez | **Labels persistidas na VM2**         | JSONL em `/home/admin/laia-labels` na VM2, montado em `/tmp/laia` no container; o deploy cria a pasta com dono uid 1000 | Dentro do container perdiam-se em cada deploy; sem o dono certo a API (uid 1000) não consegue escrever e o `/labels` responderia 200 sem gravar nada. Provisório até à escrita no Postgres | Tiago + Rodrigo |
 | 7 Dez | **Chaves das features históricas** | As 5 features da lista de sábado (`avg_delay_carrier_last_30d`, `pct_severe_carrier_last_30d`, `avg_delay_origin_last_30d`, `pct_severe_origin_hour_last_30d`, `avg_delay_route_last_30d`); a justificação "features históricas dentro da imagem" passa a referir estas tabelas em vez de `(carrier, origin, hour, dia_da_semana)` | O plano tinha duas definições diferentes; a lista de sábado é a que foi detalhada (chave, estatística e janela por feature) e é a que está implementada em `pipeline/history.py` | Alex + Rodrigo |
