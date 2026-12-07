@@ -59,7 +59,7 @@ Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofM
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas 10 features do modelo. Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela no baseline, 9 desde que o `DAY_OF_MONTH` saiu (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
 | Feature | Origem | Porquê | Importância (gain) |
 |---|---|---|---|
@@ -80,6 +80,7 @@ A importância vem do baseline treinado com os dados todos (soma do ganho das di
 
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
 - **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
+  **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`.
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
@@ -140,9 +141,9 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 ## Limitações e próximos passos
 
 - **Informação limitada:** só se usa o horário. A meteorologia e os atrasos do voo anterior do mesmo avião explicam boa parte dos atrasos, mas não se sabem antes da partida, ou não vêm no pedido da avaliação.
-- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Testar sem `DAY_OF_MONTH` (ver acima).
+- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Por isso o `DAY_OF_MONTH` saiu (ver acima).
 - **Experiências a seguir:**
-  - sem `DAY_OF_MONTH`;
+  - ~~sem `DAY_OF_MONTH`~~ (feito: saiu, 7 Dez);
   - sem `DISTANCE` e `CRS_ELAPSED_TIME`;
   - com e sem pesos por classe;
   - features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora);
