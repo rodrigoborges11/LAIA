@@ -80,7 +80,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` (imagem `:staging`) → `promote.yml` (staging na VM1:8001 + contract tests → `production`) → `deploy.yml` (`:production` na VM2). Falta ligar o quality gate do Duarte no `train.yml`
+- Workflows encadeados: `train.yml` (merge na `main` em `src/pipeline/` ou dados) → `build.yml` (imagem `:staging`; também corre sozinho em merges que mexem na API ou na imagem) → `promote.yml` (staging na VM1:8001 + contract tests → promove se for melhor ou o mesmo modelo, senão a produção fica) → `deploy.yml` (`:production` na VM2, só depois de uma promoção). Falta ligar o quality gate do Duarte no `train.yml`
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -246,7 +246,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Domingo 6**
 
-- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; falta só o passo do gate, à espera do PR #30): hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
+- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; falta só o passo do gate, à espera do PR #30): antes, o `train.yml` deixava o modelo em `staging` e a cadeia parava aí, e o `build.yml` só corria à mão com o modelo `production`. Ficou assim:
   `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
   - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
   - `promote.yml` (o `promote_staging.yml` da tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
@@ -263,8 +263,8 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - Nenhum erro 5xx em 1000 pedidos mal formatados (robustez)
     - As 3 classes aparecem na saída (não está a degenerar para uma só)
     - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
-  - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, **a produção fica como está** (revisto 7 dez); para promover à mesma, corre-se o `promote.yml` à mão com `force` (só quem tem acesso de escrita; a run regista quem foi).
-- [x] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
+  - **Promoção automática condicional (decisão 9, revista 6 e 7 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, **a produção fica como está** (revisto 7 dez); para promover à mesma, corre-se o `promote.yml` à mão com `force` (só quem tem acesso de escrita; a run regista quem foi).
+- [x] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote.yml`, que depois chama o `deploy.yml`)
 
 **Segunda 7**
 
