@@ -13,17 +13,13 @@ import os
 
 import sqlalchemy as sa
 
-DEFAULT_DSN = os.getenv(
-    "MONITORING_DSN",
-    "postgresql://mlflow_user:mlflow_secret_pass@10.17.0.236:5432/mlflow",
-)
+DEFAULT_DSN = os.getenv("MONITORING_DSN")
 
 
 def get_engine(dsn: str | None = None) -> sa.Engine:
-    dsn = dsn or os.getenv(
-        "MONITORING_DSN",
-        "postgresql://mlflow_user:mlflow_secret_pass@10.17.0.236:5432/mlflow",
-    )
+    dsn = dsn or os.getenv("MONITORING_DSN")
+    if not dsn:
+        raise RuntimeError("MONITORING_DSN environment variable not set")
     return sa.create_engine(dsn, future=True)
 
 
@@ -41,7 +37,9 @@ def create_tables(engine: sa.Engine) -> None:
         sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
         sa.Column("request_id", sa.String(64), nullable=False, index=True),
         sa.Column("flight_index", sa.Integer, nullable=False),
-        sa.Column("mode", sa.String(20), nullable=False, index=True),  # sandbox | live
+        sa.Column(
+            "mode", sa.String(20), nullable=True, index=True
+        ),  # sandbox | live | any
         sa.Column("predicted_class", sa.String(20), nullable=False),
         sa.Column("carrier", sa.String(10), nullable=True, index=True),
         sa.Column("origin", sa.String(10), nullable=True, index=True),
@@ -68,7 +66,7 @@ def create_tables(engine: sa.Engine) -> None:
         sa.Column("id", sa.BigInteger, primary_key=True, autoincrement=True),
         sa.Column("request_id", sa.String(64), nullable=False, index=True),
         sa.Column("flight_index", sa.Integer, nullable=False),
-        sa.Column("mode", sa.String(20), nullable=False, index=True),
+        sa.Column("mode", sa.String(20), nullable=True, index=True),
         sa.Column("arr_delay", sa.Float, nullable=True),
         sa.Column(
             "arr_time", sa.Integer, nullable=True

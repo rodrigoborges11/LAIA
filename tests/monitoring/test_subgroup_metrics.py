@@ -125,7 +125,12 @@ def test_compute_all_metrics_structure():
         }
     )
 
-    with patch("monitoring.subgroup_metrics.load_predictions_labels") as mock_load:
+    with (
+        patch("monitoring.subgroup_metrics.load_predictions_labels") as mock_load,
+        patch.dict(
+            "os.environ", {"MONITORING_DSN": "postgresql://test@localhost/test"}
+        ),
+    ):
         mock_load.return_value = mock_df
         metrics = compute_all_metrics(min_samples=10)
 
