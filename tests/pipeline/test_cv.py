@@ -17,4 +17,4 @@ def test_cross_validate_reports_each_fold_and_summary():
         "cv_macro_f1_std",
     }
     assert all(0 <= s <= 1 for s in folds)
-    assert m["cv_macro_f1_mean"] == pytest.approx(sum(folds) / 5)
+    assert m["cv_macro_f1_mean"] == pytest.approx(sum(folds) / len(folds))
