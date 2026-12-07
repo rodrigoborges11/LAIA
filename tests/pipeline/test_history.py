@@ -7,8 +7,10 @@ from pipeline.history import rolling_stats
 CI_SAMPLE = Path(__file__).parents[1] / "data" / "ci_sample.csv"
 
 
-def _flights(rows):
-    """One carrier and one route, so every feature sees the same flights."""
+def _flights(*days):
+    """(date, delay, number of flights) per day; one carrier and one route,
+    so every feature sees the same flights."""
+    rows = [(date, delay) for date, delay, n in days for _ in range(n)]
     return pd.DataFrame(rows, columns=["FL_DATE", "ARR_DELAY"]).assign(
         OP_UNIQUE_CARRIER="AA", ORIGIN="JFK", DEST="LAX", CRS_DEP_TIME=830
     )
@@ -16,20 +18,26 @@ def _flights(rows):
 
 def test_rolling_stats_use_only_the_30_days_before():
     df = _flights(
-        [
-            ("2023-01-01", 10),
-            ("2023-01-02", 70),
-            ("2023-01-03", 0),
-            ("2023-02-02", 0),
-        ]
+        ("2023-01-01", 10, 10),
+        ("2023-01-02", 70, 10),
+        ("2023-01-03", 0, 10),
+        ("2023-02-02", 0, 1),
     )
-    h = rolling_stats(df)
-    assert h.loc[0].isna().all()  # nothing before the first day
-    # Jan 3 sees Jan 1 and 2, but not its own flight.
-    assert h.loc[2, "avg_delay_carrier_last_30d"] == 40
-    assert h.loc[2, "pct_severe_carrier_last_30d"] == 0.5
-    # Feb 2 sees Jan 3 .. Feb 1: Jan 2 (the 70) is 31 days before, so it is out.
-    assert h.loc[3, "avg_delay_route_last_30d"] == 0
+    # Flights of the same day get the same features: keep one row per day.
+    h = rolling_stats(df).groupby(df["FL_DATE"]).first()
+    assert h.loc["2023-01-01"].isna().all()  # nothing before the first day
+    # Jan 3 sees Jan 1 and 2 (20 flights), but not its own flights.
+    assert h.loc["2023-01-03", "avg_delay_carrier_last_30d"] == 40
+    assert h.loc["2023-01-03", "pct_severe_carrier_last_30d"] == 0.5
+    # Feb 2 sees Jan 3 .. Feb 1: Jan 2 (the 70s) is 31 days before, so it is out.
+    assert h.loc["2023-02-02", "avg_delay_route_last_30d"] == 0
+
+
+def test_fewer_than_10_flights_in_the_window_give_nan():
+    nine = rolling_stats(_flights(("2023-01-01", 5, 9), ("2023-01-02", 0, 1)))
+    ten = rolling_stats(_flights(("2023-01-01", 5, 10), ("2023-01-02", 0, 1)))
+    assert nine.iloc[-1].isna().all()
+    assert (ten.iloc[-1] == [5, 0, 5, 0, 5]).all()
 
 
 def test_delays_from_day_t_onwards_do_not_change_features_up_to_t():

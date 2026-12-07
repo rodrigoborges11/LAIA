@@ -8,6 +8,9 @@ after another flight of the same day departs.
 import pandas as pd
 
 SEVERE = 60  # minutes: the severe_delay threshold of data.make_target
+# Fewer flights than this in the window gives NaN: a mean of 2 or 3 flights
+# is mostly noise (decision of 7 Dec in the plan).
+MIN_FLIGHTS = 10
 
 # feature -> (grouping key, statistic)
 FEATURES = {
@@ -42,14 +45,18 @@ def _sums(k: pd.Series, delay: pd.Series) -> pd.DataFrame:
 
 
 def _stats(sums: pd.DataFrame) -> pd.DataFrame:
-    """Sums -> mean delay and share of severe flights (NaN when n is 0)."""
-    return pd.DataFrame(
+    """Sums -> mean delay and share of severe flights.
+
+    NaN when the window has fewer than MIN_FLIGHTS flights (including none).
+    """
+    stats = pd.DataFrame(
         {
             "avg_delay": sums["delay"] / sums["n"],
             "pct_severe": sums["severe"] / sums["n"],
         },
         index=sums.index,
     )
+    return stats.where(sums["n"] >= MIN_FLIGHTS)
 
 
 def rolling_stats(df: pd.DataFrame, days: int = 30) -> pd.DataFrame:
@@ -57,8 +64,8 @@ def rolling_stats(df: pd.DataFrame, days: int = 30) -> pd.DataFrame:
 
     Needs ARR_DELAY, so it only runs on training data. Per key, flights are
     summed per day, and a time window with closed="left" adds up the days
-    [t - days, t). A key with no flights in that window gets NaN, which
-    LightGBM treats as missing.
+    [t - days, t). A key with fewer than MIN_FLIGHTS flights in that window
+    gets NaN, which LightGBM treats as missing.
     """
     date = pd.to_datetime(df["FL_DATE"]).dt.normalize()
     out = {}
