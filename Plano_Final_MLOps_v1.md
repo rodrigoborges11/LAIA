@@ -75,7 +75,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8000`)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` → `deploy.yml`
+- Workflows: `train.yml` (merge na `main`) → modelo em `staging`; `build.yml` (manual, modelo `production`) → `deploy.yml`. A cadeia ainda não está ligada de ponta a ponta (ver tarefa "Ligar a cadeia CI/CD" do Rodrigo)
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -234,8 +234,15 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Domingo 6**
 
+- [ ] **Ligar a cadeia CI/CD de ponta a ponta**: hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
+  `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
+  - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
+  - `promote_staging.yml` (tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
+  - `deploy.yml` corre depois do `promote_staging.yml` (em vez de depois do `build.yml`)
+  - `ci.yml` deixa de correr duas vezes em cada PR: tirar o trigger `push:` e ficar só com `pull_request`
+  - Depende de: quality gate do Duarte (PR #30); porta 8080 no `deploy.yml` (PR #23 do Tiago)
 - [ ] **Staging deployado `[fb]`**: compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
-  - `docker pull ghcr.io/.../laia-serving:staging` na VM1
+  - `docker pull ghcr.io/.../laia-serving:staging` na VM1 (imagem gerada pelo `build.yml`, ver tarefa anterior)
   - Reinicia o container de staging
   - Corre `scripts/staging_contract_tests.sh` contra `http://localhost:8001`:
     - `/health` responde `ok`
@@ -245,7 +252,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - As 3 classes aparecem na saída (não está a degenerar para uma só)
     - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
   - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
-- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest`
+- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
 
 **Segunda 7**
 
