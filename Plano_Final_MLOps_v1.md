@@ -27,12 +27,14 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 ## O que o enunciado (v1.1) exige e onde está no plano
 
 ### A. Data and Model Management (20 %)
+
 - Reproducible data preprocessing pipelines → feito; reforçado por DVC
 - MLflow experiment tracking e Model Registry → feito; reforçado por métricas por subgrupo e quality gate
 - Git e GitHub → feito
 - **(Bónus) DVC** → feito no checkpoint; **integração no CI/CD reforçada** com push automático quando o `/labels` enche novos dados
 
 ### B. Automation and Deployment (20 % + 20 %)
+
 - Automated testing + training em GitHub Actions → feito; refactor para imagens construídas antes do treino `[fb]`
 - Docker container para serving → feito
 - CI/CD automático do deploy → feito; **staging deployado real** antes de production `[fb]`
@@ -43,6 +45,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **Multiple evaluation rounds + ground-truth labels delayed** → `/labels` novo; sandbox vs live; drift + CT para rounds de 2024+ `[fb-leaderboard]`
 
 ### C. Monitoring and Drift Detection (20 %)
+
 - Overall predictive performance → macro-F1 rolling 24 h em Grafana
 - **Subgrupos (operating airlines + origin airports)** → métricas por companhia e aeroporto
 - Input distribution drift + performance drift ao longo do tempo → PSI + Chi² + macro-F1 rolling
@@ -51,6 +54,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **(Bónus) Automated retraining por drift/degradação** → workflow `continuous_train.yml`
 
 ### Deliverables obrigatórios
+
 - GitHub Repository + commits significativos → em curso
 - Experiment & Model Versioning com promoção entre stages → feito + evidência visual do staging container a correr
 - CI/CD pipeline testing + training + packaging + deployment → feito + refactor novo
@@ -60,6 +64,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - **Self- and Peer-Assessment** → último dia (quinta)
 
 **Secções do relatório (do enunciado, secção 6A):**
+
 1. Dataset and preprocessing steps · Alex
 2. Model architecture and training strategy · Alex
 3. MLOps pipeline design and implementation · Rodrigo
@@ -75,7 +80,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows encadeados: `train.yml` (merge na `main`) → `build.yml` → `deploy.yml`
+- Workflows: `train.yml` (merge na `main`) → modelo em `staging`; `build.yml` (manual, modelo `production`) → `deploy.yml`. A cadeia ainda não está ligada de ponta a ponta (ver tarefa "Ligar a cadeia CI/CD" do Rodrigo)
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -96,7 +101,7 @@ Decisão: container de serving na VM1 (porta 8001, nome `laia-serving-staging`) 
 
 As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o atraso médio do carrier `AA` em `JFK` depois de os voos reais terem acontecido. A questão é onde vivem em produção:
 
-- **Opção escolhida: pré-calcular no treino e meter dentro da imagem de serving.** O pipeline de treino calcula as tabelas das 5 features históricas definidas nas tarefas de sábado do Alex (por companhia, origem, origem × hora e rota → atraso médio ou fração de severos dos últimos 30 dias), essas tabelas são serializadas junto do modelo no artefacto do MLflow, e a imagem de serving carrega-as quando arranca. O `/labels` pode guardar os atrasos reais num ficheiro local para alimentar o próximo treino, mas **não é lido pelo `/classify`**.
+- **Opção escolhida: pré-calcular no treino e meter dentro do pipeline.** Um transformer sklearn dentro do pipeline único calcula no `fit` as tabelas das features históricas (chaves e definições na tarefa do Alex: companhia, origem, origem×hora, rota; janela de 30 dias, decisão 4) e vai buscar os valores no `transform`. As tabelas ficam no mesmo artefacto do modelo no MLflow e a imagem de serving não carrega nenhum ficheiro à parte (decisão de 7 Dez). O `/labels` pode guardar os atrasos reais num ficheiro local para alimentar o próximo treino, mas **não é lido pelo `/classify`**.
 - **Porquê:** o `/classify` não depende de nenhum serviço externo (Redis, base de dados). Se o storage de labels cair, o endpoint continua a responder, o que é requisito do enunciado (robustez a pedidos durante a avaliação). Além disso, as previsões ficam determinísticas por imagem, o que facilita os testes de contrato — pode-se verificar que um input fixo dá sempre a mesma saída.
 - **Trade-off:** as médias ficam congeladas entre treinos. Para atrasos médios por companhia e aeroporto isto é aceitável (mudam lentamente). Se precisarmos de reagir mais depressa a mudanças de contexto, aumenta-se a frequência do retreino ou dispara-se treino quando o drift passa um limiar — é o que o bónus de treino contínuo faz.
 
@@ -104,11 +109,11 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ## Divisão por pessoa (continua igual ao checkpoint)
 
-| Pessoa                 | Bloco                                                        | Entrega até quinta 10                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A** · Alex    | Modelo, features históricas, CV temporal                    | Modelo final retreinado com 2022+2023, CV temporal como evidência, features históricas sem leakage                                                 |
-| **B** · Duarte  | Quality gate, métricas por subgrupo, storage de labels      | Quality gate automático para `staging`; métricas por companhia e aeroporto no MLflow; tabela de predictions+labels em Postgres                      |
-| **C** · Tiago   | `/labels`, sandbox vs live, testes com o formato do leaderboard | `POST /labels` a receber e persistir; distinção `sandbox`/`live`; endpoint testado contra o formato real                                             |
+| Pessoa                 | Bloco                                                                                | Entrega até quinta 10                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **A** · Alex    | Modelo, features históricas, CV temporal                                            | Modelo final retreinado com 2022+2023, CV temporal como evidência, features históricas sem leakage                                                |
+| **B** · Duarte  | Quality gate, métricas por subgrupo, storage de labels                              | Quality gate automático para `staging`; métricas por companhia e aeroporto no MLflow; tabela de predictions+labels em Postgres                  |
+| **C** · Tiago   | `/labels`, sandbox vs live, testes com o formato do leaderboard                    | `POST /labels` a receber e persistir; distinção `sandbox`/`live`; endpoint testado contra o formato real                                    |
 | **D** · Rodrigo | CI (imagens antes do treino), staging deployed, monitorização, drift, DVC no CI/CD | Build de imagens em cada PR; treino dentro da imagem; staging na VM1; Prometheus+Grafana na VM2; dashboard; alertas; drift detection; DVC push auto |
 
 **Para todos:** rever os PRs dos colegas, escrever o próprio capítulo do relatório à medida que faz a parte, e registar decisões no log.
@@ -121,26 +126,28 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa e confirmar que não piora em jul-dez 2023 (a importância 11,7 % estava a soar a decorar 2022) · tag `experiment=feature_ablation`
-- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, hora `h` e dia da semana `d`, acrescentar:
+- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
+- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
   - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
   - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
   - `avg_delay_origin_last_30d` idem por `ORIGIN`
   - `pct_severe_origin_hour_last_30d` por `(ORIGIN, DEP_HOUR)` (congestionamento horário do aeroporto)
   - `avg_delay_route_last_30d` por `(ORIGIN, DEST)`
   - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
+  - **Sem histórico fica NaN** (decisão 7 Dez), igual no treino e na API: primeiros 30 dias de 2022, companhia/aeroporto/rota/origem×hora nunca vistos, e grupos com **menos de 10 voos** na janela. Não se usa média global: o LightGBM trata NaN nativamente e treino e serving ficam iguais
+  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` (decisão 7 Dez)
 - [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
 
 **Domingo 6**
 
-- [ ] Implementar **time-series cross-validation** `[fb]`: `sklearn.model_selection.TimeSeriesSplit` com 5 folds e `test_size=30 dias` em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
-- [ ] Usar o CV para escolher 2-3 hiperparâmetros (`num_leaves`, `n_estimators`, `learning_rate`) — grid pequeno, sem Optuna (falta de tempo)
-- [ ] Guardar as médias históricas num `lookup_tables.pkl` (ou dentro do mesmo artefacto do MLflow) que a imagem de serving carrega; fallback para carrier/aeroporto nunca vistos (média global)
+- [x] Implementar **time-series cross-validation** `[fb]` (PR #22): folds por data (`time_folds`, ver decisão de 6 Dez), não `TimeSeriesSplit`; 5 janelas de 30 dias em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
+- [ ] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
+- [ ] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
 
 **Segunda 7**
 
 - [ ] Retreinar o modelo final com 2022 + jan-jun 2023 usando a melhor configuração do CV; validar no teste jul-dez 2023 **uma única vez**, e só depois retreinar com 2022+2023 completo para o modelo que vai para o Registry
-- [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte) e o `lookup_tables.pkl` como artefacto
+- [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte); as tabelas históricas já vão dentro do modelo
 - [ ] **Métricas com nomes exactos (contrato com o gate do Duarte, decisão 9 revista 6 dez)**: `test_macro_f1`, `test_f1_severe_delay` (avaliadas uma vez no test set jul-dez 2023 antes do retreino final), `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std`. Sem estes nomes exactos o gate rebenta.
 - [ ] Pedir ao Duarte para promover a `staging`
 
@@ -213,7 +220,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Segunda 7**
 
-- [ ] Carregar `lookup_tables.pkl` no `load_model()` (passado pelo Alex); fallback se o ficheiro não existir
+- ~~Carregar `lookup_tables.pkl` no `load_model()`~~ deixa de ser precisa: as tabelas vão dentro do pipeline e o `load_model()` fica igual (decisão 7 Dez)
 - [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
 - [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
 
@@ -231,16 +238,23 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [x] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
-- [x] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
-- [x] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
-- [x] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
-- [x] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
+- [X] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
+- [X] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
+- [X] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
+- [X] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
+- [X] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
 
 **Domingo 6**
 
+- [ ] **Ligar a cadeia CI/CD de ponta a ponta**: hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
+  `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
+  - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
+  - `promote_staging.yml` (tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
+  - `deploy.yml` corre depois do `promote_staging.yml` (em vez de depois do `build.yml`)
+  - `ci.yml` deixa de correr duas vezes em cada PR: tirar o trigger `push:` e ficar só com `pull_request`
+  - Depende de: quality gate do Duarte (PR #30); porta 8080 no `deploy.yml` (PR #23 do Tiago)
 - [ ] **Staging deployado `[fb]`**: compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
-  - `docker pull ghcr.io/.../laia-serving:staging` na VM1
+  - `docker pull ghcr.io/.../laia-serving:staging` na VM1 (imagem gerada pelo `build.yml`, ver tarefa anterior)
   - Reinicia o container de staging
   - Corre `scripts/staging_contract_tests.sh` contra `http://localhost:8001`:
     - `/health` responde `ok`
@@ -250,7 +264,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - As 3 classes aparecem na saída (não está a degenerar para uma só)
     - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
   - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
-- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest`
+- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
 
 **Segunda 7**
 
@@ -288,7 +302,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 ### Transversais (todos, quinta 10)
 
-- [x] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
+- [X] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
 - [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
 - [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
 - [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
@@ -317,7 +331,6 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 | Quem espera     | Por quê                                                   | De quem      |
 | --------------- | --------------------------------------------------------- | ------------ |
 | Tiago           | Schema de `predictions`/`labels` no Postgres              | Duarte       |
-| Tiago           | `lookup_tables.pkl` para carregar na API                  | Alex         |
 | Duarte          | Run final do Alex para passar pelo gate                   | Alex         |
 | Rodrigo         | `/metrics` exposto na API para o Prometheus               | Tiago        |
 | Rodrigo         | Métricas por subgrupo no Postgres para alimentar Grafana | Duarte       |
@@ -328,21 +341,22 @@ Features + CV + modelo final → métricas por subgrupo → monitorização a co
 
 ## Calendário e marcos de integração (6 dias)
 
-| Dia               | Marco                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Sáb 5**  | Decisões em equipa; `/labels` no ar; imagens de treino e serving a construírem na CI; endpoint registado confirmado no leaderboard |
-| **Dom 6**  | Features históricas e CV temporal no treino; staging container no ar na VM1:8001 com contract tests                               |
-| **Seg 7**  | Modelo final promovido a staging → gate → production; Prometheus + Grafana a correr com métricas base                           |
+| Dia              | Marco                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sáb 5** | Decisões em equipa; `/labels` no ar; imagens de treino e serving a construírem na CI; endpoint registado confirmado no leaderboard          |
+| **Dom 6**  | Features históricas e CV temporal no treino; staging container no ar na VM1:8001 com contract tests                                            |
+| **Seg 7**  | Modelo final promovido a staging → gate → production; Prometheus + Grafana a correr com métricas base                                        |
 | **Ter 8**  | Drift detection + alertas no Grafana; métricas por subgrupo a fluir; API a persistir predictions e labels; capítulos do relatório começados |
-| **Qua 9**  | Continuous training workflow pronto; DVC push automático; ensaio técnico fim-a-fim; drafts do relatório fechados individualmente |
-| **Qui 10** | Relatório final integrado; slides e demo; peer-assessment; **submissão à noite**                                              |
-| **Sex 11** | Buffer: ensaio final e eventual patch; **entrega oficial**                                                                        |
+| **Qua 9**  | Continuous training workflow pronto; DVC push automático; ensaio técnico fim-a-fim; drafts do relatório fechados individualmente             |
+| **Qui 10** | Relatório final integrado; slides e demo; peer-assessment; **submissão à noite**                                                       |
+| **Sex 11** | Buffer: ensaio final e eventual patch; **entrega oficial**                                                                                |
+
 
 ---
 
 ## Plano B
 
-- **Features históricas não acabam a tempo:** entrega-se o modelo sem elas, a CV temporal sozinha já é evidência suficiente do ponto do stor.
+- **Features históricas não acabam a tempo:** entrega-se o modelo sem elas (ficam atrás da flag `--hist-features`, desligada, sem mexer no código), a CV temporal sozinha já é evidência suficiente do ponto do stor.
 - **Drift detection não acaba:** entrega-se Prometheus + Grafana com métricas de latência, throughput, erros e macro-F1 rolling; o drift fica como limitação declarada no relatório.
 - **Alertas automáticos não acabam:** mostram-se os queries do Grafana prontos e explica-se que o destino é email/Slack.
 - **Continuous training não acaba:** fica como "projetado, não implementado" e escreve-se o diagrama. Não é obrigatório.
@@ -414,6 +428,10 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 5 Dez | **(11) Retenção Postgres**            | 90 dias nas tabelas `predictions` e `labels`; exportar para Parquet via DVC antes de truncar                        | Evita crescimento indefinido do disco partilhado com MLflow; o DVC preserva o histórico completo; para 1 mês de projeto nunca dispara mas fica demonstrado | Rodrigo    |
 | 5 Dez | **(12) Trigger de rollback**          | Só manual; procedimento em `docs/runbook.md`; testado na terça 8                                                    | Auto-rollback tem risco de loop (novo modelo mau → antigo também → CT retreina → ...); falsos positivos do alerta podem rebentar produção; humano confirma em 5 min | Grupo |
 | 6 Dez | **CV temporal: implementação dos folds** | Folds feitos por data (`pipeline.data.time_folds`), não com `TimeSeriesSplit`: 5 janelas seguidas de 30 dias, de 2023-02-01 a 2023-06-30; cada fold treina com todos os voos anteriores à sua janela (janela expansiva). Métricas no MLflow: `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std` (`--cv` no `train.py`) | O `test_size` do `TimeSeriesSplit` conta linhas e não dias (~500 mil voos por mês), por isso não dá janelas de 30 dias. As janelas acabam onde começa o teste (2023-07-01), para o teste jul–dez só ser usado uma vez, na avaliação final. A janela expansiva imita o treino real, que usa todo o histórico disponível | Alex |
+| 7 Dez | **Ablação: validação, não teste** | A ablação do `DAY_OF_MONTH` compara-se na validação jan-jun 2023 e na CV (`cv_macro_f1_mean`); sai se sem ele não piorar mais de 0,005 | O teste jul-dez só se usa uma vez, no modelo final; escolher features pelo teste é escolher pelo teste. Corrige a tarefa do Alex, que dizia jul-dez; o `docs/dados.md` já dizia validação. Modelo mais simples generaliza melhor para 2024 | Grupo |
+| 7 Dez | **Features históricas: NaN e flag** | Sem histórico (início de 2022, chaves nunca vistas, grupos com < 10 voos na janela) → NaN, igual no treino e na API; atrás de `--hist-features`, desligada por omissão até melhorar o `cv_macro_f1_mean` | Média global na API e NaN no treino dariam ao modelo valores que nunca viu; o LightGBM trata NaN nativamente, como já faz com as categóricas. A flag deixa entregar sem elas se não acabarem a tempo, sem mexer no código | Grupo |
+| 7 Dez | **Grid de hiperparâmetros** | `num_leaves` {31, 63} × `learning_rate` {0,05, 0,1} × `n_estimators` {200, 500}, 5 folds, no `dev_sample`; ganha o maior `cv_macro_f1_mean` | 40 treinos cabem no tempo que falta; com os 13 M de voos seriam horas | Grupo |
+| 7 Dez | **Tabelas históricas dentro do pipeline** | Transformer sklearn no pipeline único (tabelas calculadas no `fit`), não `lookup_tables.pkl` à parte; cai a tarefa do Tiago de o carregar no `load_model()` | O `CLAUDE.md` proíbe feature engineering fora do pipeline; modelo e tabelas ficam no mesmo artefacto e nunca se desencontram; a API não muda | Grupo |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
 | 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |
 | 6 Dez | **Porta da API em produção**          | Host 8080 → container 8000 (`-p 8080:8000`)                                                                          | A porta 8000 está bloqueada nas VMs 10.17.0.x (email do leaderboard); o container continua a escutar na 8000, só muda a porta exposta | Tiago |
