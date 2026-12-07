@@ -338,17 +338,21 @@ Cada decisão deve ficar no log com o motivo. Na defesa individual, qualquer um 
 
 ## Pós-checkpoint (entrega final: 11 dezembro)
 
-- [ ] **Monitorização** — Prometheus + Grafana na VM2: métricas de latência, throughput e erros da API; dashboard de performance do modelo
-- [ ] **Monitorização por subgrupo** — performance por companhia aérea e aeroporto de origem; identificar degradação num subgrupo mesmo que a performance global se mantenha
-- [ ] **Drift detection** — detetar mudanças na distribuição do input e degradação de performance ao longo do tempo
-- [ ] **Alerting** — definir e demonstrar estratégias de alerta (ex: queda de macro-F1, drift nos inputs)
-- [ ] **Quality gate** — macro-F1 acima do mínimo e melhor que a referência para promoção automática a `staging`; aprovação manual para `production`
-- [ ] **Adicionar accuracy** como métrica adicional (a par do macro-F1, F1 por classe e matriz de confusão) · **Duarte**
-- [ ] **Relatório técnico** — dataset e pré-processamento, modelo, pipeline MLOps, monitorização, reflexão e desafios
-- [ ] **Auto-avaliação e peer-assessment** — relatório individual de contribuição e avaliação dos colegas (entregável obrigatório)
-- [ ] **Treino contínuo (bónus)** — retreino automático acionado por drift ou degradação de performance
-- [ ] **Melhorar o modelo** — features históricas (média de atrasos por companhia/aeroporto), hiperparâmetros, ensemble
-- [ ] **Avaliações externas** — rondas de dados de 2024+ enviadas pelos docentes; monitorizar e adaptar
+- [x] **Accuracy** como métrica adicional (macro-F1, F1/class, confusion matrix, accuracy) · **Duarte** • PR #28
+- [x] **Quality gate** — `test_macro_f1 > 0.35`, `test_f1_severe_delay > 0.15`, `cv_fold_1..5_macro_f1 > 0.32`, `test_macro_f1 > production_test_macro_f1 - 0.01`; falha se sem CV; integração pending modelo final Alex • **Duarte** • PR #30
+- [x] **Postgres schema `monitoring`** — `predictions`, `labels` (true_label, raw_payload, model_version), `prediction_vs_label` view com `true_label` + `make_interval`; IP .236 • **Duarte** • PR #30
+- [x] **Subgroup metrics** — top-10 carriers + top-20 origins + other; log MLflow `subgroup.carrier.*.macro_f1`, `subgroup.origin.*.macro_f1` • **Duarte** • PR #30
+- [x] **Rolling F1** — 24h/6h windows live mode, macro-F1 + subgroup + prediction counts; skip empty (no false alerts); `make_interval` • **Duarte** • PR #30
+- [x] **Docs MLflow conventions** — folds cv_fold_1..5, gate usa test_*, promoção test_*, CV time_folds, dvc_version=md5 .dvc, experiment param, deploy 8080 • **Duarte** • PR #29
+- [x] **CI fix** — removed `uv pip install -e .` (pythonpath=src suffices) • **Duarte** • PR #30
+- [ ] **Monitorização Prometheus + Grafana VM2** — infra metrics + model metrics + subgroup gauges • **Rodrigo**
+- [ ] **Drift detection** — PSI + Chi² + rolling F1 24h/6h; alertas Grafana performance/drift/latency/errors/subgroup • **Rodrigo**
+- [ ] **Alerting** — queda macro-F1, drift, latency, errors, subgroup degradation
+- [ ] **Relatório técnico** — dataset, modelo, MLOps, monitoring, reflexão • **Todos**
+- [ ] **Auto/peer-assessment** • **Todos**
+- [ ] **Treino contínuo (bónus)** — workflow `continuous_train.yml` acionado por drift/degradação • **Rodrigo**
+- [ ] **Features históricas** — avg_delay_carrier/origin/route_last_30d, pct_severe, janela 30d expansiva • **Alex**
+- [ ] **Avaliações externas** — rondas 2024+; monitorizar e adaptar • **Equipa**
 
 ---
 
