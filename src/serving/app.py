@@ -2,8 +2,10 @@ import logging
 
 import pandas as pd
 from fastapi import FastAPI, Request
+from prometheus_fastapi_instrumentator import Instrumentator
 from starlette.concurrency import run_in_threadpool
 
+from serving import metrics
 from serving.labels import save_labels
 from serving.model import load_model
 from serving.schemas import KNOWN_MODES, ClassifyRequest, ClassifyResponse
@@ -16,6 +18,12 @@ logger = logging.getLogger(__name__)
 app = FastAPI(title="Flight Delay Severity API")
 model = load_model()
 
+# GET /metrics for Prometheus: latency, requests and status codes per endpoint.
+# /metrics itself is left out so the scrapes do not count as traffic.
+Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
+    app, include_in_schema=False
+)
+
 
 @app.get("/health")
 def health() -> dict[str, str]:
@@ -26,7 +34,7 @@ def health() -> dict[str, str]:
 @app.post("/classify")
 def classify(request: ClassifyRequest) -> ClassifyResponse:
     flights = pd.DataFrame([flight.model_dump() for flight in request.instances])
-    predictions = model.predict(flights)
+    predictions = [str(p) for p in model.predict(flights)]
     if request.mode is not None and request.mode not in KNOWN_MODES:
         logger.warning(
             "classify request_id=%s has unknown mode %r",
@@ -39,7 +47,8 @@ def classify(request: ClassifyRequest) -> ClassifyResponse:
         request.mode,
         len(flights),
     )
-    return ClassifyResponse(classifications=[str(p) for p in predictions])
+    metrics.record_classify(request.mode, predictions)
+    return ClassifyResponse(classifications=predictions)
 
 
 @app.post("/labels")
@@ -66,9 +75,11 @@ async def labels(request: Request) -> dict[str, str]:
         summary.get("request_id"),
         summary.get("mode"),
     )
+    metrics.record_labels(summary.get("mode"))
     try:
         # File I/O blocks; in a thread it does not hold up /classify requests
         await run_in_threadpool(save_labels, payload)
     except Exception:
+        metrics.LABELS_STORE_ERRORS.inc()
         logger.exception("labels: could not store payload")
     return {"status": "ok"}
