@@ -11,6 +11,7 @@
 * MLFLOW_MODEL_NAME: flight-delay-classifier (suporta também MODEL_NAME)
 * FROM_ALIAS: Alias de origem no Model Registry (ex: commit-sha ou staging)
 * TO_ALIAS: Alias de destino no Model Registry (ex: staging ou production)
+* MONITORING_DSN: DSN completo do Postgres para tabelas de monitoring (schema `monitoring` no mesmo Postgres do MLflow)
 
 ## Quality Gate (Promoção automática para staging)
 
