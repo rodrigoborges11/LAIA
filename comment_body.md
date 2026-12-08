@@ -1,0 +1,5 @@
+✅ **1. Mudanças só de código presas** — resolvido no `build.yml`: o alias é condicional (`--alias ${{ github.event_name == 'workflow_run' && 'staging' || 'production' }}`). Train dispara `workflow_run` → usa `@staging`; push só de API/serving usa `@production` → cai em *same model* e promove automático pós-contract tests.
+
+✅ **2. Comparação 1º modelo final** — resolvido no `promotion.py`: se não há métrica em comum (ex.: produção só tem `macro_f1` e staging tem `test_macro_f1`), retorna `Decision(False, "no metric in common to compare")` → força `force` uma vez, como combinado.
+
+❌ **3. `train.yml` sem `--cv`** — **está corrigido no PR #30** (`feat/monitoring-complete`), que adiciona `--cv`, integra o quality gate (`--entrypoint python -m monitoring.quality_gate`), e usa `tee /dev/stderr | grep` para log visible. O #30 está com CI verde, em revisão. Assim que o #30 merge, o `train.yml` na main fica alinhado.

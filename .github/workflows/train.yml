@@ -44,6 +44,7 @@ jobs:
       - name: Pull data with DVC (inside training image)
         run: |
           docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/repo" -w /repo \
             -v /home/admin/dvc-store:/home/admin/dvc-store:ro \
             --entrypoint /bin/bash \
@@ -56,6 +57,7 @@ jobs:
           set -e
           # Capture run_id from training output (tee to see logs, grep to extract run_id)
           RUN_ID=$(docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/repo" -w /repo \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
@@ -69,6 +71,7 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
         run: |
           docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/repo" -w /repo \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
