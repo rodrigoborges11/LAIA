@@ -126,7 +126,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
+- [x] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
 - [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
   - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
   - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
@@ -135,14 +135,14 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
   - `avg_delay_route_last_30d` por `(ORIGIN, DEST)`
   - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
   - **Sem histórico fica NaN** (decisão 7 Dez), igual no treino e na API: primeiros 30 dias de 2022, companhia/aeroporto/rota/origem×hora nunca vistos, e grupos com **menos de 10 voos** na janela. Não se usa média global: o LightGBM trata NaN nativamente e treino e serving ficam iguais
-  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` (decisão 7 Dez)
+  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` **em mais de 0,005**, confirmado nos dados completos (decisões 7 Dez)
 - [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
 
 **Domingo 6**
 
 - [x] Implementar **time-series cross-validation** `[fb]` (PR #22): folds por data (`time_folds`, ver decisão de 6 Dez), não `TimeSeriesSplit`; 5 janelas de 30 dias em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
-- [ ] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
-- [ ] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
+- [x] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
+- [x] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
 
 **Segunda 7**
 
@@ -200,7 +200,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
+- [x] **Verificar o endpoint no leaderboard** (feito a 7 Dez: deploy do PR #23, a porta 8080 já estava aberta, equipa registada como **Atrasados** às 15:56 UTC, Sandbox com `/classify` OK em 72 ms e `/labels` delivered): abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
   - a. `sudo ufw allow 8080/tcp` na VM2 (no checkpoint só se abriu a 8000)
   - b. correr o `build.yml` e depois o `deploy.yml`
   - c. `curl localhost:8080/health` na VM2
@@ -212,7 +212,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Domingo 6**
 
 - [ ] Guardar as predictions no Postgres com o `request_id` (sem tocar no `/classify` crítico: escrita assíncrona via `BackgroundTasks` do FastAPI, erros apanhados e logados mas nunca a bloquear a resposta)
-- [ ] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: o `/metrics` do Prometheus (ver Rodrigo) só contabiliza `mode='live'`; sandbox entra num contador separado para debug
+- [x] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: os contadores do `/metrics` têm a label `mode` (`live`, `sandbox` ou `other` para pedidos sem `mode` ou com outro valor); dashboards e alertas filtram `mode="live"`. Métricas: `laia_classify_requests_total{mode}`, `laia_flights_classified_total{mode, prediction}`, `laia_labels_received_total{mode}`, `laia_labels_store_errors_total`
 - [x] Novos testes (PR #23):
   - Formato exato do leaderboard (exemplos copiados da página do leaderboard) em `tests/serving/test_leaderboard_format.py`
   - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` ficam guardados com o modo de cada um
@@ -222,7 +222,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - ~~Carregar `lookup_tables.pkl` no `load_model()`~~ deixa de ser precisa: as tabelas vão dentro do pipeline e o `load_model()` fica igual (decisão 7 Dez)
 - [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
-- [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
+- [x] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator` (latência, pedidos e status HTTP por endpoint; os scrapes ao próprio `/metrics` não contam)
 
 **Terça 8**
 
@@ -437,3 +437,9 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 6 Dez | **Porta da API em produção**          | Host 8080 → container 8000 (`-p 8080:8000`)                                                                          | A porta 8000 está bloqueada nas VMs 10.17.0.x (email do leaderboard); o container continua a escutar na 8000, só muda a porta exposta | Tiago |
 | 6 Dez | **`mode` no `/classify`**             | Opcional e aceita qualquer texto; um valor fora de `sandbox`/`live` só gera aviso no log; só `live` conta para monitorização | Um 422 por um valor inesperado faria perder um lote inteiro do leaderboard; opcional para os pedidos manuais (curl, testes) continuarem a funcionar | Tiago + Rodrigo |
 | 6 Dez | **Labels persistidas na VM2**         | JSONL em `/home/admin/laia-labels` na VM2, montado em `/tmp/laia` no container; o deploy cria a pasta com dono uid 1000 | Dentro do container perdiam-se em cada deploy; sem o dono certo a API (uid 1000) não consegue escrever e o `/labels` responderia 200 sem gravar nada. Provisório até à escrita no Postgres | Tiago + Rodrigo |
+| 7 Dez | **Chaves das features históricas** | As 5 features da lista de sábado (`avg_delay_carrier_last_30d`, `pct_severe_carrier_last_30d`, `avg_delay_origin_last_30d`, `pct_severe_origin_hour_last_30d`, `avg_delay_route_last_30d`); a justificação "features históricas dentro da imagem" passa a referir estas tabelas em vez de `(carrier, origin, hour, dia_da_semana)` | O plano tinha duas definições diferentes; a lista de sábado é a que foi detalhada (chave, estatística e janela por feature) e é a que está implementada em `pipeline/history.py` | Alex + Rodrigo |
+| 7 Dez | **Ablação do `DAY_OF_MONTH`: resultado** | **Sai** no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta) (9 features nos modelos novos); o `add_features` continua a calculá-lo; a API não muda | Pela regra acima: sem ele o `cv_macro_f1_mean` desce 0,0025 nos dados completos (0,3810 → 0,3785, runs `dc04e4ab` e `e4141f57`) e 0,0013 no `dev_sample` (runs `47bb16df` e `9218f62e`), menos que o limite de 0,005. Pelo `--drop` e não no `add_features` porque o modelo em produção foi guardado com uma referência a essa função e espera 10 features: tirá-la da função partia o `/classify` no próximo deploy (apontado pelo grupo no PR #33) | Alex + Grupo |
+| 7 Dez | **Margem para mudanças no modelo** | Uma mudança no modelo (feature, hiperparâmetros) só entra se melhorar o `cv_macro_f1_mean` em **mais de 0,005**; as features históricas confirmam-se nos dados completos antes de ligar | Coerente com a regra do `DAY_OF_MONTH`; com `cv_macro_f1_std` ≈ 0,011, diferenças menores são ruído. No `dev_sample`, `--hist-features` deu +0,0023 (runs `409e7083` e `00d4e0d6`) e o F1 de severe desceu: não chega | Grupo |
+| 7 Dez | **Grid: resultado** | Ganha `num_leaves=63`, `learning_rate=0,1`, `n_estimators=500` (`cv_macro_f1_mean` 0,3792, o desvio padrão mais baixo, run `409e7083`); passam a ser os valores por omissão do `train.py`. Se der tempo, uma run com `num_leaves=127`, porque o vencedor ficou no limite do grid | O grid (8 runs, `experiment=cv_grid`, `dev_sample`) escolhe pelo maior `cv_macro_f1_mean`; a configuração anterior (31 · 0,05 · 300) ficou entre as piores (vizinha `31 · 0,05 · 200` com 0,3608) | Grupo |
+| 7 Dez | **Features históricas: resultado** | Ficam **desligadas** (`--hist-features` continua no código, desligada por omissão) | Nos dados completos, com `63 · 0,1 · 500`, o `cv_macro_f1_mean` desce de 0,3809 para 0,3769 e o desvio padrão passa de 0,0088 para 0,0296 (runs `1b80fc7d` e `e71ccf9f`). As tabelas congeladas envelhecem: com a tabela do mês anterior ajudam (fold 5, junho: 0,4218), com a de um mês atípico prejudicam (fold 1, fevereiro com a tabela de janeiro: 0,3294; validação jan–jun com uma só tabela de dezembro: 0,3532). Só compensariam com retreino frequente | Alex (regra do grupo) |
+| 7 Dez | **`num_leaves=127`** | Não entra; fica `num_leaves=63` | `cv_macro_f1_mean` 0,3800 contra 0,3792 no `dev_sample` (+0,0008, run `33ef39ce`), abaixo da margem de 0,005: o grid já estava no patamar | Alex (regra do grupo) |
