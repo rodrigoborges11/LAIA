@@ -1,6 +1,7 @@
 name: Build
 
-# Serving image with the @staging model baked in, tagged :staging. It goes to
+# Serving image tagged :staging, with the model to test baked in: the new
+# @staging model after a training, the @production one after a code change. It goes to
 # the staging container on VM1 (promote.yml) and only becomes :production
 # after the contract tests pass. Runs after each training on main (new
 # model), on merges that change the serving code or its image (same model,
@@ -47,8 +48,14 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Download staging model
-        run: uv run python scripts/download_model.py --alias staging --dst model
+      # After a training: the new model (@staging). After a code change: the
+      # model in production, so promote.yml sees the same version, tests the
+      # new code with it and promotes it on its own
+      - name: Download model
+        run: |
+          uv run python scripts/download_model.py \
+            --alias ${{ github.event_name == 'workflow_run' && 'staging' || 'production' }} \
+            --dst model
 
       - name: Log in to GHCR
         uses: docker/login-action@v3

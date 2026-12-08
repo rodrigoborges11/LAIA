@@ -86,11 +86,15 @@ jobs:
       - name: Decide promote or keep production
         id: decide
         run: |
+          # The registry version baked into the image (build.yml), so the one
+          # compared and promoted is the one that passed the contract tests
+          candidate=$(docker run --rm --entrypoint cat "$IMAGE:staging" /app/model/registered_version.txt)
+          echo "Model in the staging image: version $candidate"
           docker run --rm --network host \
             -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
             -e MLFLOW_TRACKING_URI \
             --entrypoint python "$TRAINING_IMAGE" \
-            -m common.promotion | tee decision.txt
+            -m common.promotion --candidate-version "$candidate" | tee decision.txt
           grep -E '^(auto|staging_version)=' decision.txt >> "$GITHUB_OUTPUT"
           verdict=$(grep -q '^auto=true' decision.txt && echo "promote" || echo "keep production")
           echo "### Promotion: $verdict" >> "$GITHUB_STEP_SUMMARY"

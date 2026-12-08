@@ -69,3 +69,42 @@ def test_same_model_version_is_promoted_automatically():
 
 def test_first_model_is_promoted_automatically():
     assert decide(model(1, macro_f1=0.36), None, None).auto
+
+
+class FakeClient:
+    """Registry with version 4 in production and 5 under staging."""
+
+    def __init__(self):
+        self.versions = {"4": ("run-4", 0.36), "5": ("run-5", 0.40)}
+        self.aliases = {"production": "4", "staging": "5"}
+
+    def _mv(self, version):
+        run_id, _ = self.versions[version]
+        return type("MV", (), {"version": version, "run_id": run_id})
+
+    def get_model_version(self, name, version):
+        return self._mv(version)
+
+    def get_model_version_by_alias(self, name, alias):
+        return self._mv(self.aliases[alias])
+
+    def get_run(self, run_id):
+        f1 = {r: m for r, m in self.versions.values()}[run_id]
+        return type("Run", (), {"data": type("D", (), {"metrics": {"macro_f1": f1}})})
+
+
+def test_candidate_version_wins_over_the_alias():
+    # The image was built with production's model (a code change) while
+    # @staging already points at a newer one: compare the one in the image
+    from common.promotion import model_info
+
+    client = FakeClient()
+
+    assert model_info(client, "m", alias="staging", version="4").version == "4"
+    assert model_info(client, "m", alias="staging").version == "5"
+    same = decide(
+        model_info(client, "m", alias="staging", version="4"),
+        model_info(client, "m", alias="production"),
+        None,
+    )
+    assert same.auto and "same model" in same.reason

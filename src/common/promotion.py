@@ -80,15 +80,21 @@ def decide(
     return Decision(False, comparison)
 
 
-def model_info(client, model_name: str, alias: str) -> ModelInfo | None:
+def model_info(
+    client, model_name: str, alias: str | None = None, version: str | None = None
+) -> ModelInfo | None:
+    """The model under an alias, or a given registry version."""
     from mlflow.exceptions import MlflowException
 
     try:
-        version = client.get_model_version_by_alias(model_name, alias)
+        if version is not None:
+            mv = client.get_model_version(model_name, version)
+        else:
+            mv = client.get_model_version_by_alias(model_name, alias)
     except MlflowException:
         return None
-    metrics = client.get_run(version.run_id).data.metrics
-    return ModelInfo(str(version.version), dict(metrics))
+    metrics = client.get_run(mv.run_id).data.metrics
+    return ModelInfo(str(mv.version), dict(metrics))
 
 
 def count_active_alerts(alertmanager_url: str | None) -> int | None:
@@ -114,16 +120,23 @@ def main(argv=None) -> int:
         default=os.getenv("ALERTMANAGER_URL"),
         help="e.g. http://10.17.0.240:9093; without it alerts are not checked",
     )
+    p.add_argument(
+        "--candidate-version",
+        help="registry version baked into the staging image "
+        "(model/registered_version.txt); without it, the @staging alias",
+    )
     args = p.parse_args(argv)
 
     from mlflow.tracking import MlflowClient
 
     client = MlflowClient()
-    staging = model_info(client, args.model_name, "staging")
+    staging = model_info(
+        client, args.model_name, alias="staging", version=args.candidate_version
+    )
     if staging is None:
-        print(f"No '{args.model_name}@staging' to promote", file=sys.stderr)
+        print(f"No candidate model to promote in '{args.model_name}'", file=sys.stderr)
         return 1
-    production = model_info(client, args.model_name, "production")
+    production = model_info(client, args.model_name, alias="production")
     decision = decide(staging, production, count_active_alerts(args.alertmanager_url))
 
     print(f"auto={'true' if decision.auto else 'false'}")

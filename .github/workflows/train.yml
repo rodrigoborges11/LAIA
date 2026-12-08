@@ -64,6 +64,7 @@ jobs:
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
             "$TRAINING_IMAGE" \
             --data "$DATA_PATH" \
+            --cv \
             --register
 
       - name: Promote to staging (inside training image)
