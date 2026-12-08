@@ -1,9 +1,8 @@
 name: CI
 
+# Only on PRs: with push as well, every push to a branch with an open PR ran
+# the same tests twice
 on:
-  push:
-    branches-ignore:
-      - main
   pull_request:
     branches:
       - main

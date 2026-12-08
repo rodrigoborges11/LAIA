@@ -1,0 +1,14 @@
+# Staging API on VM1: the image that would go to production, tested over HTTP
+# before it is promoted (contract tests in .github/workflows/promote.yml).
+#
+#   docker compose -f docker/staging.compose.yml up -d
+#   curl localhost:8001/health
+#
+# The `:staging` image is built by build.yml with the @staging model baked in.
+services:
+  laia-serving-staging:
+    image: ghcr.io/${GHCR_OWNER:-rodrigoborges11}/laia-serving:staging
+    container_name: laia-serving-staging
+    restart: unless-stopped
+    ports:
+      - "8001:8000"
