@@ -5,6 +5,14 @@
 #
 # Requests are sent with mode "demo", so they show up as mode="other" in
 # /metrics and never mix with the leaderboard's live or sandbox traffic.
+# Step 5 stores one mode="demo" label in the labels file of the target. On
+# production this is harmless (only mode="live" labels are used), but to keep
+# production's file clean, rehearse against a local container (the staging
+# port on VM1 is not reachable from outside the VM):
+#   uv run python scripts/download_model.py --alias production --dst model
+#   docker build -f docker/serving.Dockerfile -t laia-serving .
+#   docker run --rm -p 8080:8000 laia-serving
+#   scripts/demo_api.sh http://localhost:8080
 # Press Enter between steps.
 set -euo pipefail
 
@@ -63,4 +71,7 @@ curl -s -w "  HTTP %{http_code} (body that is not JSON)\n" -X POST "$URL/labels"
   -H "Content-Type: application/json" -d 'not json'
 
 step "6. Metrics for Prometheus: live, sandbox and other (this demo) counted apart"
-curl -s "$URL/metrics" | grep -E '^laia_[a-z_]+_total' | sort
+# Without the fallback, set -e would end the script silently when no
+# laia_* metric is found (e.g. an image from before /metrics)
+curl -s "$URL/metrics" | grep -E '^laia_[a-z_]+_total' | sort \
+  || echo "(no laia_* metrics: is this an image from before /metrics?)"
