@@ -96,6 +96,36 @@ features históricas por janela de 30 dias, time-series cross-validation
 (5 folds, test\_size 30 dias), hiperparâmetros escolhidos no CV,
 baseline vs modelo final, F1 por classe, matriz de confusão.}
 
+\subsection{Historical Features Without Leakage}
+\label{sec:history}
+Five features summarise how flights similar to the one being classified
+behaved in the recent past: the mean arrival delay and the share of severe
+delays (\(\geq 60\) min) of the carrier
+(\texttt{avg\_delay\_carrier\_last\_30d},
+\texttt{pct\_severe\_carrier\_last\_30d}), the mean delay at the origin
+airport (\texttt{avg\_delay\_origin\_last\_30d}), the share of severe
+delays at the origin airport in the scheduled departure hour
+(\texttt{pct\_severe\_origin\_hour\_last\_30d}) and the mean delay of the
+route (\texttt{avg\_delay\_route\_last\_30d}).
+
+They are built from \texttt{ARR\_DELAY}, which is only known after the
+flight lands, so they are allowed only under one invariant: \emph{for a
+flight on day \(t\), a feature only uses flights with a date strictly
+before \(t\)}. Concretely, the window is \([t-30\,\text{d},\, t-1\,\text{d}]\).
+Flights of day \(t\) are excluded entirely, even those that land before the
+classified flight departs, so the rule does not depend on arrival times and
+stays simple to state and to test. The 30-day length was a group decision: 7 days gave a noisy signal and
+90 days blurred the monthly seasonality.
+
+The features are computed in one pass per grouping key
+(\texttt{pipeline/history.py}): flights are first summed per key and day
+(delay minutes, severe flights, flights), and a time-based rolling window
+that excludes its right end (\texttt{rolling("30D", closed="left")}) adds up
+the 30 previous days. A unit test enforces the invariant: setting the delay
+of every flight from day \(t\) onwards to 999 minutes leaves the features of
+all flights up to and including day \(t\) unchanged, while later flights do
+change.
+
 % --- 3. MLOps pipeline (ownership: Rodrigo) -------------------
 \section{MLOps Pipeline Design and Implementation}
 \label{sec:mlops}

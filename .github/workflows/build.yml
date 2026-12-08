@@ -1,11 +1,38 @@
 name: Build
 
+# Serving image tagged :staging, with the model to test baked in: the new
+# @staging model after a training, the @production one after a code change. It goes to
+# the staging container on VM1 (promote.yml) and only becomes :production
+# after the contract tests pass. Runs after each training on main (new
+# model), on merges that change the serving code or its image (same model,
+# new code), or by hand.
 on:
+  workflow_run:
+    workflows: ["Train"]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    # Not src/pipeline/**: those changes retrain first, and Train triggers this
+    paths:
+      - "src/serving/**"
+      - "src/common/**"
+      - "docker/serving.Dockerfile"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/build.yml"
+      - ".github/workflows/promote.yml"
   workflow_dispatch:
+
+# One model release at a time: Build and Promote share this group
+concurrency:
+  group: model-release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: [self-hosted, vm1]
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
 
     permissions:
       contents: read
@@ -21,8 +48,14 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Download production model
-        run: uv run python scripts/download_model.py --alias production --dst model
+      # After a training: the new model (@staging). After a code change: the
+      # model in production, so promote.yml sees the same version, tests the
+      # new code with it and promotes it on its own
+      - name: Download model
+        run: |
+          uv run python scripts/download_model.py \
+            --alias ${{ github.event_name == 'workflow_run' && 'staging' || 'production' }} \
+            --dst model
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -38,5 +71,5 @@ jobs:
           file: docker/serving.Dockerfile
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/laia-serving:latest
+            ghcr.io/${{ github.repository_owner }}/laia-serving:staging
             ghcr.io/${{ github.repository_owner }}/laia-serving:${{ github.sha }}

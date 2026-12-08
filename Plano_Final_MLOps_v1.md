@@ -80,7 +80,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows: `train.yml` (merge na `main`) → modelo em `staging`; `build.yml` (manual, modelo `production`) → `deploy.yml`. A cadeia ainda não está ligada de ponta a ponta (ver tarefa "Ligar a cadeia CI/CD" do Rodrigo)
+- Workflows encadeados: `train.yml` (merge na `main` em `src/pipeline/` ou dados) → `build.yml` (imagem `:staging`; também corre sozinho em merges que mexem na API ou na imagem) → `promote.yml` (staging na VM1:8001 + contract tests → promove se for melhor ou o mesmo modelo, senão a produção fica) → `deploy.yml` (`:production` na VM2, só depois de uma promoção). Falta ligar o quality gate do Duarte no `train.yml`
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -126,7 +126,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
+- [x] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
 - [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
   - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
   - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
@@ -135,14 +135,14 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
   - `avg_delay_route_last_30d` por `(ORIGIN, DEST)`
   - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
   - **Sem histórico fica NaN** (decisão 7 Dez), igual no treino e na API: primeiros 30 dias de 2022, companhia/aeroporto/rota/origem×hora nunca vistos, e grupos com **menos de 10 voos** na janela. Não se usa média global: o LightGBM trata NaN nativamente e treino e serving ficam iguais
-  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` (decisão 7 Dez)
+  - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` **em mais de 0,005**, confirmado nos dados completos (decisões 7 Dez)
 - [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
 
 **Domingo 6**
 
 - [x] Implementar **time-series cross-validation** `[fb]` (PR #22): folds por data (`time_folds`, ver decisão de 6 Dez), não `TimeSeriesSplit`; 5 janelas de 30 dias em 2023; devolve `cv_macro_f1_mean`, `cv_macro_f1_std` e as métricas por fold
-- [ ] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
-- [ ] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
+- [x] Usar o CV para escolher hiperparâmetros — grid pequeno, sem Optuna (falta de tempo): `num_leaves` ∈ {31, 63}, `learning_rate` ∈ {0,05, 0,1}, `n_estimators` ∈ {200, 500} = 8 configurações × 5 folds; ganha o maior `cv_macro_f1_mean`; corre no `dev_sample` (decisão 7 Dez)
+- [x] Guardar as médias históricas **dentro do pipeline** (transformer com as tabelas calculadas no `fit`), não num `lookup_tables.pkl` à parte; acrescentar o transformer ao `SKOPS_TRUSTED_TYPES`. Sem histórico → NaN (ver acima), não média global (decisão 7 Dez)
 
 **Segunda 7**
 
@@ -200,7 +200,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Sábado 5**
 
-- [ ] **Verificar o endpoint no leaderboard**: abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
+- [x] **Verificar o endpoint no leaderboard** (feito a 7 Dez: deploy do PR #23, a porta 8080 já estava aberta, equipa registada como **Atrasados** às 15:56 UTC, Sandbox com `/classify` OK em 72 ms e `/labels` delivered): abrir `http://dsn2026hotcrp.dei.uc.pt:8501`, confirmar na Sandbox table que `/classify` está `OK` e `/labels` está `delivered`. A 6 Dez a equipa não estava na tabela "Registered endpoints" (porta 8000 bloqueada). **Caminho crítico, já atrasado.** Passos depois do merge do PR #23:
   - a. `sudo ufw allow 8080/tcp` na VM2 (no checkpoint só se abriu a 8000)
   - b. correr o `build.yml` e depois o `deploy.yml`
   - c. `curl localhost:8080/health` na VM2
@@ -212,7 +212,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Domingo 6**
 
 - [ ] Guardar as predictions no Postgres com o `request_id` (sem tocar no `/classify` crítico: escrita assíncrona via `BackgroundTasks` do FastAPI, erros apanhados e logados mas nunca a bloquear a resposta)
-- [ ] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: o `/metrics` do Prometheus (ver Rodrigo) só contabiliza `mode='live'`; sandbox entra num contador separado para debug
+- [x] **Filtrar `sandbox` das métricas de produção** `[fb-leaderboard]`: os contadores do `/metrics` têm a label `mode` (`live`, `sandbox` ou `other` para pedidos sem `mode` ou com outro valor); dashboards e alertas filtram `mode="live"`. Métricas: `laia_classify_requests_total{mode}`, `laia_flights_classified_total{mode, prediction}`, `laia_labels_received_total{mode}`, `laia_labels_store_errors_total`
 - [x] Novos testes (PR #23):
   - Formato exato do leaderboard (exemplos copiados da página do leaderboard) em `tests/serving/test_leaderboard_format.py`
   - `/labels` com `mode='sandbox'` + `/labels` com `mode='live'` ficam guardados com o modo de cada um
@@ -222,7 +222,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - ~~Carregar `lookup_tables.pkl` no `load_model()`~~ deixa de ser precisa: as tabelas vão dentro do pipeline e o `load_model()` fica igual (decisão 7 Dez)
 - [ ] Subir nova imagem com o modelo final; confirmar que o leaderboard continua a receber respostas
-- [ ] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator`
+- [x] Ajudar o Rodrigo a expor `/metrics` com `prometheus-fastapi-instrumentator` (latência, pedidos e status HTTP por endpoint; os scrapes ao próprio `/metrics` não contam)
 
 **Terça 8**
 
@@ -240,20 +240,20 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - [X] **Refactor da CI `[fb]`**: novo workflow `images.yml` (matrix com training e serving em paralelo, ubuntu-latest, cache buildx por scope, tags `:sha-<short>` + `:pr-<num>` / `:latest` / `:base`). Escrito em 6 dez; testado no primeiro PR a merge
 - [X] Na `main`, o mesmo workflow dá push a `:latest` de treino e `:base` de serving — feito no `images.yml` via tags condicionais por `github.event_name`
-- [X] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded
+- [X] Workflow `train.yml` refactor: tudo corre dentro de `laia-training:latest` (DVC pull + train + promote); runner só precisa de Docker; `MLFLOW_TRACKING_URI=http://localhost:5000` via `--network host` em vez de IP hardcoded **Nota (8 Dez):** os runs de 7 Dez falharam no `dvc pull` (`Permission denied: .dvc/config.local`): a imagem corre como uid 1000 e o checkout é do runner (uid 1001 na VM1). Corrigido com `--user "$(id -u):$(id -g)" -e HOME=/tmp` nos 3 `docker run`
 - [X] Confirmado em 6 dez que `scripts/smoke_test_{training,serving}.sh` não estão referenciados em nenhum workflow — ficam só para dev-local (documentado no CLAUDE.md)
 - [X] **Skeleton LaTeX no repo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e as 5 secções pré-criadas com dono e `\todo{...}`; cada colega edita a sua secção via PR na `main`; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e partilha o PDF com o grupo
 
 **Domingo 6**
 
-- [ ] **Ligar a cadeia CI/CD de ponta a ponta**: hoje o `train.yml` deixa o modelo em `staging` e a cadeia pára aí; o `build.yml` só corre à mão e usa sempre o modelo `production`. Fica assim:
+- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; falta só o passo do gate, à espera do PR #30): antes, o `train.yml` deixava o modelo em `staging` e a cadeia parava aí, e o `build.yml` só corria à mão com o modelo `production`. Ficou assim:
   `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
   - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
-  - `promote_staging.yml` (tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
+  - `promote.yml` (o `promote_staging.yml` da tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
   - `deploy.yml` corre depois do `promote_staging.yml` (em vez de depois do `build.yml`)
   - `ci.yml` deixa de correr duas vezes em cada PR: tirar o trigger `push:` e ficar só com `pull_request`
   - Depende de: quality gate do Duarte (PR #30); porta 8080 no `deploy.yml` (PR #23 do Tiago)
-- [ ] **Staging deployado `[fb]`**: compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
+- [x] **Staging deployado `[fb]`** (7 Dez; workflow `promote.yml`, contract tests em `src/serving/contract_tests.py` em vez de `.sh`, testados na CI; a comparação usa `macro_f1` até o Alex gravar `test_macro_f1`, e os alertas só entram quando houver Alertmanager, via `ALERTMANAGER_URL`): compose `docker/staging.compose.yml` corre `laia-serving:staging` na VM1 porta 8001; workflow `promote_staging.yml` após promoção do Duarte:
   - `docker pull ghcr.io/.../laia-serving:staging` na VM1 (imagem gerada pelo `build.yml`, ver tarefa anterior)
   - Reinicia o container de staging
   - Corre `scripts/staging_contract_tests.sh` contra `http://localhost:8001`:
@@ -263,8 +263,8 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
     - Nenhum erro 5xx em 1000 pedidos mal formatados (robustez)
     - As 3 classes aparecem na saída (não está a degenerar para uma só)
     - **(revisto 6 dez)** Sem assertion de qualidade aqui — o `quality_gate.py` do Duarte lê métricas da run no MLflow; o ci_sample é in-sample para o modelo final e a distribuição é estratificada, portanto qualquer macro-F1 aqui engana
-  - **Promoção automática condicional (decisão 9, revista 6 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, workflow pede aprovação manual (GitHub Environment `production`).
-- [ ] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote_staging.yml`)
+  - **Promoção automática condicional (decisão 9, revista 6 e 7 dez)**: se os contract tests passam **e** `test_macro_f1_staging > test_macro_f1_production + 0,005` (mesmo test set jul-dez 2023, lido das métricas da run no MLflow — migra para `rolling_f1_live_24h` do `/labels` quando houver volume suficiente) **e** nenhum alerta ativo em produção no Prometheus → promove a `:production` automaticamente. Caso contrário, **a produção fica como está** (revisto 7 dez); para promover à mesma, corre-se o `promote.yml` à mão com `force` (só quem tem acesso de escrita; a run regista quem foi).
+- [x] Workflow `deploy.yml` passa a usar `:production` em vez de `:latest` (a tag `:production` é posta pelo `promote.yml`, que depois chama o `deploy.yml`)
 
 **Segunda 7**
 
@@ -378,7 +378,7 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 - Subgrupos: top-10 carriers + top-20 aeroportos + bucket agregado "outros" (6)
 - Relatório em **LaTeX no repo (`report/main.tex`), fluxo Git; Overleaf só como preview pessoal do Rodrigo** (7, ajustada 6 dez)
 - Alertas por email para os 4 (8)
-- Promoção a production: **automática condicional** — Opção C: automático se gate passa **e** macro-F1 nova > produção + 0,005 **e** staging contract tests passam **e** nenhum alerta ativo em produção; caso contrário, aprovação manual (9)
+- Promoção a production: **automática condicional** — Opção C: automático se gate passa **e** macro-F1 nova > produção + 0,005 **e** staging contract tests passam **e** nenhum alerta ativo em produção; caso contrário, a produção fica (promoção forçada só à mão, com `force`) (9, revista 7 Dez)
 - `/labels` para `request_id` órfão: persiste à mesma, nunca bloquear 200 OK (10)
 - Retenção de 90 dias em Postgres; antes de truncar, exportar para Parquet via DVC (11)
 - Rollback só manual, documentado em `docs/runbook.md`, testado terça 8; sem auto-rollback por risco de loop (12)
@@ -432,8 +432,17 @@ Fechadas 12 decisões (as 7 já marcadas no plano + 5 que ficaram implícitas e 
 | 7 Dez | **Features históricas: NaN e flag** | Sem histórico (início de 2022, chaves nunca vistas, grupos com < 10 voos na janela) → NaN, igual no treino e na API; atrás de `--hist-features`, desligada por omissão até melhorar o `cv_macro_f1_mean` | Média global na API e NaN no treino dariam ao modelo valores que nunca viu; o LightGBM trata NaN nativamente, como já faz com as categóricas. A flag deixa entregar sem elas se não acabarem a tempo, sem mexer no código | Grupo |
 | 7 Dez | **Grid de hiperparâmetros** | `num_leaves` {31, 63} × `learning_rate` {0,05, 0,1} × `n_estimators` {200, 500}, 5 folds, no `dev_sample`; ganha o maior `cv_macro_f1_mean` | 40 treinos cabem no tempo que falta; com os 13 M de voos seriam horas | Grupo |
 | 7 Dez | **Tabelas históricas dentro do pipeline** | Transformer sklearn no pipeline único (tabelas calculadas no `fit`), não `lookup_tables.pkl` à parte; cai a tarefa do Tiago de o carregar no `load_model()` | O `CLAUDE.md` proíbe feature engineering fora do pipeline; modelo e tabelas ficam no mesmo artefacto e nunca se desencontram; a API não muda | Grupo |
+| 7 Dez | **Promoção a production: casos extra** | Mesma versão do modelo em staging e production (só mudou código ou imagem) → automática, os contract tests são a verificação; sem métrica em comum para comparar → a produção fica; sem Alertmanager → alertas não verificados, dito no resumo da run | Sem isto, uma mudança só na API (ex.: PR do Tiago) ficava sempre à espera de aprovação, porque o ganho de macro-F1 é 0; comparar métricas diferentes (teste vs validação) daria uma decisão sem sentido | Rodrigo |
+| 7 Dez | **(9 revisão) Modelo que não é melhor** | Se o staging não bate a produção por mais de 0,005, ou há alertas ativos, a produção fica como está e a VM2 não é reiniciada; para promover à mesma corre-se o `promote.yml` à mão com `force`; correr à mão já é a aprovação (só os 4 têm acesso de escrita) e a run regista quem foi. Sem Environment com aprovadores: o plano gratuito do GitHub não os permite em repos privados | O gate já trava regressões de mais de 0,01 antes do staging, por isso o que chega aqui sem ganho é praticamente um empate e manter a produção é o seguro; pedir aprovação em cada empate deixava a cadeia parada à espera de um clique. Os casos em que vale a pena promover sem ganho (dados mais recentes, correção de leakage) são raros e quem os provoca sabe | Grupo |
+| 8 Dez | **Modelo dentro da imagem de staging** | Depois de um treino, o `build.yml` mete o modelo `@staging`; depois de uma mudança de código, o `@production`; a versão fica em `model/registered_version.txt` e o `promote.yml` compara e promove essa versão. O `train.yml` passa a correr com `--cv` | Com o `@staging` sempre, um merge só de API (ex.: `/metrics` do #34) era construído com um modelo novo que não é melhor e a produção ficava, por isso o código nunca chegava à VM2 (review do Alex no #36). Ler a versão da imagem também evita promover outra versão se o alias mudar entre o Build e o Promote. O `--cv` dá ao gate do Duarte as `cv_fold_*` | Rodrigo + Alex |
 | 6 Dez | **(7 revisão) Formato do relatório**  | Skeleton LaTeX em `report/main.tex` no repo como source of truth; cada colega edita a sua secção via PR; Rodrigo faz download do `.tex` e cola no Overleaf pessoal para compilar e distribui PDF | Overleaf partilhado precisava de plano pago (free limit: 1 collaborator); evitar pagamento e manter a estrutura de owners por secção; Git continua a dar evidência de "code versioning" nos PRs do relatório | Rodrigo |
 | 6 Dez | **(9 revisão) Comparação de promoção** | Gate usa `test_macro_f1` / `test_f1_severe_delay` / `cv_fold_*_macro_f1` lidos da run no MLflow (teste jul-dez 2023, avaliado uma vez antes de retreinar com tudo); contract tests do staging ficam só smoke (latência, 3 classes, sem 5xx). Quando o `/labels` tiver volume suficiente, comparação migra para `rolling_f1_live_24h` | Alex flagged: ci_sample é in-sample para o modelo final e tem distribuição estratificada (não real), portanto qualquer macro-F1 medido aí dá verde sempre; qualidade tem de vir da run + test set que o modelo não viu | Alex + Duarte + Rodrigo |
 | 6 Dez | **Porta da API em produção**          | Host 8080 → container 8000 (`-p 8080:8000`)                                                                          | A porta 8000 está bloqueada nas VMs 10.17.0.x (email do leaderboard); o container continua a escutar na 8000, só muda a porta exposta | Tiago |
 | 6 Dez | **`mode` no `/classify`**             | Opcional e aceita qualquer texto; um valor fora de `sandbox`/`live` só gera aviso no log; só `live` conta para monitorização | Um 422 por um valor inesperado faria perder um lote inteiro do leaderboard; opcional para os pedidos manuais (curl, testes) continuarem a funcionar | Tiago + Rodrigo |
 | 6 Dez | **Labels persistidas na VM2**         | JSONL em `/home/admin/laia-labels` na VM2, montado em `/tmp/laia` no container; o deploy cria a pasta com dono uid 1000 | Dentro do container perdiam-se em cada deploy; sem o dono certo a API (uid 1000) não consegue escrever e o `/labels` responderia 200 sem gravar nada. Provisório até à escrita no Postgres | Tiago + Rodrigo |
+| 7 Dez | **Chaves das features históricas** | As 5 features da lista de sábado (`avg_delay_carrier_last_30d`, `pct_severe_carrier_last_30d`, `avg_delay_origin_last_30d`, `pct_severe_origin_hour_last_30d`, `avg_delay_route_last_30d`); a justificação "features históricas dentro da imagem" passa a referir estas tabelas em vez de `(carrier, origin, hour, dia_da_semana)` | O plano tinha duas definições diferentes; a lista de sábado é a que foi detalhada (chave, estatística e janela por feature) e é a que está implementada em `pipeline/history.py` | Alex + Rodrigo |
+| 7 Dez | **Ablação do `DAY_OF_MONTH`: resultado** | **Sai** no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta) (9 features nos modelos novos); o `add_features` continua a calculá-lo; a API não muda | Pela regra acima: sem ele o `cv_macro_f1_mean` desce 0,0025 nos dados completos (0,3810 → 0,3785, runs `dc04e4ab` e `e4141f57`) e 0,0013 no `dev_sample` (runs `47bb16df` e `9218f62e`), menos que o limite de 0,005. Pelo `--drop` e não no `add_features` porque o modelo em produção foi guardado com uma referência a essa função e espera 10 features: tirá-la da função partia o `/classify` no próximo deploy (apontado pelo grupo no PR #33) | Alex + Grupo |
+| 7 Dez | **Margem para mudanças no modelo** | Uma mudança no modelo (feature, hiperparâmetros) só entra se melhorar o `cv_macro_f1_mean` em **mais de 0,005**; as features históricas confirmam-se nos dados completos antes de ligar | Coerente com a regra do `DAY_OF_MONTH`; com `cv_macro_f1_std` ≈ 0,011, diferenças menores são ruído. No `dev_sample`, `--hist-features` deu +0,0023 (runs `409e7083` e `00d4e0d6`) e o F1 de severe desceu: não chega | Grupo |
+| 7 Dez | **Grid: resultado** | Ganha `num_leaves=63`, `learning_rate=0,1`, `n_estimators=500` (`cv_macro_f1_mean` 0,3792, o desvio padrão mais baixo, run `409e7083`); passam a ser os valores por omissão do `train.py`. Se der tempo, uma run com `num_leaves=127`, porque o vencedor ficou no limite do grid | O grid (8 runs, `experiment=cv_grid`, `dev_sample`) escolhe pelo maior `cv_macro_f1_mean`; a configuração anterior (31 · 0,05 · 300) ficou entre as piores (vizinha `31 · 0,05 · 200` com 0,3608) | Grupo |
+| 7 Dez | **Features históricas: resultado** | Ficam **desligadas** (`--hist-features` continua no código, desligada por omissão) | Nos dados completos, com `63 · 0,1 · 500`, o `cv_macro_f1_mean` desce de 0,3809 para 0,3769 e o desvio padrão passa de 0,0088 para 0,0296 (runs `1b80fc7d` e `e71ccf9f`). As tabelas congeladas envelhecem: com a tabela do mês anterior ajudam (fold 5, junho: 0,4218), com a de um mês atípico prejudicam (fold 1, fevereiro com a tabela de janeiro: 0,3294; validação jan–jun com uma só tabela de dezembro: 0,3532). Só compensariam com retreino frequente | Alex (regra do grupo) |
+| 7 Dez | **`num_leaves=127`** | Não entra; fica `num_leaves=63` | `cv_macro_f1_mean` 0,3800 contra 0,3792 no `dev_sample` (+0,0008, run `33ef39ce`), abaixo da margem de 0,005: o grid já estava no patamar | Alex (regra do grupo) |
