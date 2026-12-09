@@ -49,6 +49,10 @@ def create_tables(engine: sa.Engine) -> None:
         sa.Column(
             "model_version", sa.String(64), nullable=True
         ),  # for F1 per model version
+        # The flight as it reached /classify (FlightRecord.model_dump(mode="json")):
+        # dvc_ingest.yml needs FL_DATE, CRS_*_TIME, DISTANCE... to turn live
+        # flights + labels back into training rows
+        sa.Column("instance", sa.JSON, nullable=True),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -133,10 +137,23 @@ def create_view(engine: sa.Engine) -> None:
         conn.execute(sa.text(ddl))
 
 
+def migrate(engine: sa.Engine) -> None:
+    """Columns added after the tables were first created (create_all skips
+    tables that already exist). Safe to run again."""
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "ALTER TABLE monitoring.predictions "
+                "ADD COLUMN IF NOT EXISTS instance JSON"
+            )
+        )
+
+
 def main() -> None:
     engine = get_engine()
     create_schema(engine)
     create_tables(engine)
+    migrate(engine)
     create_view(engine)
     print("Schema 'monitoring' initialised (predictions, labels, prediction_vs_label)")
 
