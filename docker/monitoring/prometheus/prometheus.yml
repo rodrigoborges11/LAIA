@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+# Alert rules (latency, errors, F1, drift) go here, one file per topic
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  # The inference API (laia-serving, host port 8080): requests, latency and
+  # status per endpoint, plus the laia_* counters split by mode
+  - job_name: laia-api
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+
+  # Rolling macro-F1 from Postgres (textfile collector) and the VM itself
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

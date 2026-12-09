@@ -1,0 +1,11 @@
+groups:
+  - name: api
+    rules:
+      # The leaderboard counts any failed request against us
+      - alert: ApiDown
+        expr: up{job="laia-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API on VM2 not answering Prometheus for 2 minutes"

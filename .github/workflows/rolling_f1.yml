@@ -1,0 +1,46 @@
+name: Rolling F1
+
+# Every hour on VM2: monitoring/compute_rolling_f1.py reads the live
+# predictions and labels from Postgres (VM1) and writes the rolling macro-F1,
+# overall and per subgroup, to the textfile folder that node-exporter serves
+# to Prometheus. Nothing to do until the MONITORING_DSN secret exists.
+on:
+  schedule:
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  compute:
+    runs-on: [self-hosted, vm2]
+    permissions:
+      contents: read
+      packages: read
+    env:
+      MONITORING_DSN: ${{ secrets.MONITORING_DSN }}
+      TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+    steps:
+      - name: Skip without a database
+        if: ${{ env.MONITORING_DSN == '' }}
+        run: echo "No MONITORING_DSN secret yet, nothing to compute"
+
+      - uses: actions/checkout@v4
+        if: ${{ env.MONITORING_DSN != '' }}
+
+      - name: Log in to GHCR
+        if: ${{ env.MONITORING_DSN != '' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute and write the metrics
+        if: ${{ env.MONITORING_DSN != '' }}
+        run: |
+          docker pull -q "$TRAINING_IMAGE"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
+            -v /home/admin/laia-textfile:/textfile \
+            -e MONITORING_DSN \
+            --entrypoint python "$TRAINING_IMAGE" \
+            -m monitoring.compute_rolling_f1 --output-dir /textfile

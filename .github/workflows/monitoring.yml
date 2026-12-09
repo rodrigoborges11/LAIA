@@ -1,0 +1,45 @@
+name: Monitoring
+
+# Prometheus, Grafana, Alertmanager and node-exporter on VM2, next to the API.
+# Runs when their configuration changes on main, or by hand. Grafana's admin
+# password comes from the GRAFANA_ADMIN_PASSWORD secret.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/monitoring/**"
+      - ".github/workflows/monitoring.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm2]
+    permissions:
+      contents: read
+    env:
+      TEXTFILE_DIR: /home/admin/laia-textfile
+    steps:
+      - uses: actions/checkout@v4
+
+      # Where monitoring/compute_rolling_f1.py writes (rolling_f1.yml)
+      - name: Prepare textfile folder
+        run: mkdir -p "$TEXTFILE_DIR"
+
+      # Recreated so the new configuration files are read; the data stays
+      # in the volumes
+      - name: Start the stack
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: docker compose -f docker/monitoring/compose.yml up -d --force-recreate --remove-orphans
+
+      - name: Check Prometheus sees the API
+        run: |
+          for _ in $(seq 20); do
+            health=$(curl -s 'http://localhost:9090/api/v1/targets?state=active' \
+              | grep -o '"job":"laia-api"[^}]*"health":"[a-z]*"' | grep -o '[a-z]*"$' | tr -d '"' || true)
+            echo "laia-api target: ${health:-not yet}"
+            [ "$health" = up ] && exit 0
+            sleep 3
+          done
+          docker logs --tail 30 laia-prometheus
+          exit 1
