@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -238,7 +238,7 @@
     {
       "type": "timeseries",
       "title": "Macro-F1 rolling",
-      "description": "monitoring/compute_rolling_f1.py; vazio até a API gravar previsões e labels no Postgres",
+      "description": "Live (rolling, labels do /labels) vs o macro-F1 offline do modelo em produção (MLflow). Alerta PerformanceDegradation se 24 h < 0,32 durante 2 h",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -273,6 +273,15 @@
           "refId": "B",
           "expr": "rolling_macro_f1_6h",
           "legendFormat": "6 h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "laia_model_baseline_macro_f1",
+          "legendFormat": "modelo em produção (offline)"
         }
       ],
       "id": 9
@@ -280,7 +289,7 @@
     {
       "type": "timeseries",
       "title": "Macro-F1 24 h por companhia (top 10)",
-      "description": "",
+      "description": "Só subgrupos com >= 10 voos com label; alerta SubgroupDegradation se < 0,25 com > 50 voos",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -304,8 +313,8 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "{__name__=~\"subgroup_carrier_.+_macro_f1_24h\"}",
-          "legendFormat": "{{__name__}}"
+          "expr": "laia_subgroup_macro_f1{group=\"carrier\",window=\"24h\"}",
+          "legendFormat": "{{value}}"
         }
       ],
       "id": 10
@@ -337,11 +346,168 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "{__name__=~\"subgroup_origin_.+_macro_f1_24h\"}",
-          "legendFormat": "{{__name__}}"
+          "expr": "laia_subgroup_macro_f1{group=\"origin\",window=\"24h\"}",
+          "legendFormat": "{{value}}"
         }
       ],
       "id": 11
+    },
+    {
+      "type": "row",
+      "title": "Drift (live vs treino 2022-2023)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "panels": [],
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "PSI por feature",
+      "description": "Population Stability Index das últimas 24 h de tráfego live vs o treino. < 0,1 estável; > 0,25 drift (alerta InputDrift)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.25
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "laia_drift_psi{feature!=\"label\"}",
+          "legendFormat": "{{feature}}"
+        }
+      ],
+      "id": 13
+    },
+    {
+      "type": "timeseries",
+      "title": "PSI das labels (label shift)",
+      "description": "Mais ou menos atrasos do que no treino (alerta LabelShift > 0,25)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.25
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "laia_drift_psi{feature=\"label\"}",
+          "legendFormat": "labels"
+        }
+      ],
+      "id": 14
+    },
+    {
+      "type": "timeseries",
+      "title": "Voos live e labels (24 h)",
+      "description": "Abaixo de 500 o drift não é calculado (ruído)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 28
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "laia_drift_flights_24h",
+          "legendFormat": "voos"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "laia_drift_labels_24h",
+          "legendFormat": "labels"
+        }
+      ],
+      "id": 15
     }
   ],
   "templating": {

@@ -1,9 +1,12 @@
-name: Rolling F1
+name: Rolling F1 and drift
 
 # Every hour on VM2: monitoring/compute_rolling_f1.py reads the live
 # predictions and labels from Postgres (VM1) and writes the rolling macro-F1,
 # overall and per subgroup, to the textfile folder that node-exporter serves
-# to Prometheus. Nothing to do until the MONITORING_DSN secret exists.
+# to Prometheus; then monitoring/drift.py writes the input and label drift
+# against the training data (configs/drift_reference.json) and the offline
+# macro-F1 of the production model. Nothing to do until the MONITORING_DSN
+# secret exists.
 on:
   schedule:
     - cron: "5 * * * *"
@@ -18,6 +21,8 @@ jobs:
     env:
       MONITORING_DSN: ${{ secrets.MONITORING_DSN }}
       TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+      # For the production model's offline macro-F1 (MLflow on VM1)
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
     steps:
       - name: Skip without a database
         if: ${{ env.MONITORING_DSN == '' }}
@@ -44,3 +49,14 @@ jobs:
             -e MONITORING_DSN \
             --entrypoint python "$TRAINING_IMAGE" \
             -m monitoring.compute_rolling_f1 --output-dir /textfile
+
+      # Also when the F1 step failed: drift needs only the predictions
+      - name: Drift
+        if: ${{ !cancelled() && env.MONITORING_DSN != '' }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
+            -v /home/admin/laia-textfile:/textfile \
+            -e MONITORING_DSN -e MLFLOW_TRACKING_URI \
+            --entrypoint python "$TRAINING_IMAGE" \
+            -m monitoring.drift compute --output-dir /textfile

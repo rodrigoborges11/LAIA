@@ -64,6 +64,33 @@ def get_predictions_count(df: pd.DataFrame, window_name: str) -> dict[str, float
     }
 
 
+def subgroup_series(df: pd.DataFrame, window_name: str) -> list[str]:
+    """Macro-F1 and flight count per subgroup, as labelled Prometheus series.
+
+    The same subgroups as get_metrics_for_window (top carriers and origins,
+    the rest as "other"), but with labels and the volume next to each F1, so
+    one alert rule covers them all: e.g. a carrier with macro-F1 < 0.25 on
+    more than 50 flights in 24 h.
+    """
+    if df.empty:
+        return []
+    lines = []
+    for group, top_n in (("carrier", TOP_CARRIERS), ("origin", TOP_ORIGINS)):
+        top = set(df[group].value_counts().head(top_n).index)
+        values = df[group].where(df[group].isin(top), "other")
+        for value, part in df.groupby(values):
+            labels = f'group="{group}",value="{_escape(value)}",window="{window_name}"'
+            lines.append(f"laia_subgroup_flights{{{labels}}} {len(part)}")
+            if len(part) >= 10:
+                f1 = compute_overall_macro_f1(part)
+                lines.append(f"laia_subgroup_macro_f1{{{labels}}} {f1:.6f}")
+    return lines
+
+
+def _escape(value: object) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
 def compute_all_rolling_metrics(engine, mode: str = "live") -> dict[str, float]:
     """Compute all rolling metrics for 24h and 6h windows."""
     df_24h = load_predictions_labels(engine, mode=mode, hours=24)
@@ -82,6 +109,7 @@ def write_prometheus_textfile(
     metrics: dict[str, float],
     output_dir: str = DEFAULT_OUTPUT_DIR,
     filename: str = "laia_rolling_f1.prom",
+    extra_lines: list[str] | None = None,
 ) -> None:
     """Write metrics in Prometheus textfile format."""
     Path(output_dir).mkdir(parents=True, exist_ok=True)
@@ -93,6 +121,7 @@ def write_prometheus_textfile(
         metric_name = key.replace(".", "_").replace("-", "_")
         if isinstance(value, (int, float)):
             lines.append(f"{metric_name} {value:.6f}")
+    lines.extend(extra_lines or [])
 
     # Atomic write: write to temp, then rename
     temp_path = output_path.with_suffix(".tmp")
@@ -123,7 +152,10 @@ def main() -> int:
             # Don't write empty metrics — avoids false alerts in Grafana
             print("No data in time windows, skipping metrics write")
             return 0
-        write_prometheus_textfile(metrics, args.output_dir)
+        subgroups = subgroup_series(
+            load_predictions_labels(engine, mode=args.mode, hours=24), "24h"
+        )
+        write_prometheus_textfile(metrics, args.output_dir, extra_lines=subgroups)
         return 0
     except Exception as e:
         print(f"ERROR: {e}")
