@@ -60,16 +60,6 @@ def engine(tmp_path):
         dbapi_connection.execute(f"ATTACH DATABASE '{monitoring_db}' AS monitoring")
 
     create_tables(engine)
-    # Column added by schema.migrate() (#42); add it here until it is in
-    # create_tables
-    columns = {
-        c["name"] for c in sa.inspect(engine).get_columns("predictions", "monitoring")
-    }
-    if "instance" not in columns:
-        with engine.begin() as conn:
-            conn.execute(
-                sa.text("ALTER TABLE monitoring.predictions ADD COLUMN instance JSON")
-            )
     yield engine
     engine.dispose()
 
