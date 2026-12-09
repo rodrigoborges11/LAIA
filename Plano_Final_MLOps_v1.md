@@ -177,7 +177,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Domingo 6**
 
-- [x] Métricas **por subgrupo** no treino `[enunciado 3C]`: macro-F1 por `OP_UNIQUE_CARRIER` (top 10 carriers) e por `ORIGIN` (top 20 aeroportos); registar no MLflow como `subgroup.carrier.AA.macro_f1 = 0,37` etc.
+- [x] Métricas **por subgrupo** no treino `[enunciado 3C]`: macro-F1 por `OP_UNIQUE_CARRIER` (top 10 carriers) e por `ORIGIN` (top 20 aeroportos); registar no MLflow como `subgroup.carrier.AA.macro_f1 = 0,37` etc. (função no #30, run final no #37)
 - [x] Figura adicional: heatmap dos F1 por subgrupo (eixo = carrier, cor = F1) — PR #40
 - [x] Documentar as convenções de tags/métricas no `docs/mlflow_conventions.md`
 
