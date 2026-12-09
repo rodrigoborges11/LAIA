@@ -72,9 +72,9 @@ def test_predictions_columns(engine):
         "created_at",
     }
     assert expected.issubset(col_names)
-    # Check UUID for request_id
+    # request_id is String(64) -> character varying in Postgres
     request_id_col = next(c for c in cols if c[0] == "request_id")
-    assert request_id_col[1] == "uuid"
+    assert request_id_col[1] == "character varying"
 
 
 def test_labels_columns(engine):
