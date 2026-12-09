@@ -12,6 +12,11 @@ on:
     - cron: "5 * * * *"
   workflow_dispatch:
 
+# A slow run (e.g. a big image pull) must not overlap the next hour's
+concurrency:
+  group: rolling-f1
+  cancel-in-progress: false
+
 jobs:
   compute:
     runs-on: [self-hosted, vm2]

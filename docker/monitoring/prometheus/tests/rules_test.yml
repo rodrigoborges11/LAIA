@@ -125,3 +125,27 @@ tests:
       - expr: laia:macro_f1_drop_24h
         eval_time: 0m
         exp_samples: []
+
+  # p95 of /classify around 7.5 s for 15 min (buckets up to 30 s, as in
+  # serving/app.py; with the old ones, up to 1 s, this could never fire)
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="1.0"}'
+        values: "0+0x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="5.0"}'
+        values: "0+0x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="10.0"}'
+        values: "0+10x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="+Inf"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LatencyRegression
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "p95 of /classify is 9.8 s (> 5 s)"

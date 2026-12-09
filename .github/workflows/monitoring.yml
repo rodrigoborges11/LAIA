@@ -43,7 +43,9 @@ jobs:
           dir=docker/monitoring/alertmanager
           printf '%s' "$SMTP_PASSWORD" > "$dir/smtp_password"
           chmod 644 "$dir/smtp_password"  # read by the container's user (nobody)
-          cat > "$dir/alertmanager.yml" <<EOF
+          # Written aside, checked, then moved: a failed step leaves the
+          # previous config in place (review of #39)
+          cat > "$dir/alertmanager.yml.new" <<EOF
           global:
             smtp_smarthost: "${SMTP_SMARTHOST:-smtp.gmail.com:587}"
             smtp_from: "LAIA alerts <$SMTP_USERNAME>"
@@ -62,7 +64,8 @@ jobs:
                   send_resolved: true
           EOF
           docker run --rm -v "$PWD/$dir:/etc/alertmanager" --entrypoint amtool \
-            prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml
+            prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml.new
+          mv "$dir/alertmanager.yml.new" "$dir/alertmanager.yml"
           echo "Alert emails to: $(echo "$ALERT_EMAILS" | tr ',' '\n' | wc -l) address(es)"
 
       # Recreated so the new configuration files are read; the data stays

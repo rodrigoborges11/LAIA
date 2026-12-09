@@ -115,3 +115,20 @@ def test_metrics_scrapes_are_not_counted_as_traffic():
     response = client.get("/metrics")
 
     assert 'handler="/metrics"' not in response.text
+
+
+def test_latency_buckets_reach_the_5_second_alert():
+    # Review of #39: with the default buckets (up to 1 s) the p95 could never
+    # pass 1 s, so the LatencyRegression alert (p95 > 5 s) never fired
+    client = TestClient(app)
+    client.get("/health")
+    text = client.get("/metrics").text
+
+    buckets = [
+        line
+        for line in text.splitlines()
+        if line.startswith("http_request_duration_seconds_bucket")
+        and 'handler="/health"' in line
+    ]
+    assert any('le="5.0"' in line for line in buckets)
+    assert any('le="10.0"' in line for line in buckets)

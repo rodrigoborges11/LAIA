@@ -23,6 +23,9 @@ insere nesse schema; o utilizador do MLflow nunca sai da VM1.
   de `src/` e `scripts/`): tabelas, view e role `monitoring_writer`. A
   password está em `~/laia-setup/monitoring_password` (só o `admin` lê).
 - Testado: a VM2 entra como `monitoring_writer`; de fora (VPN) a 5432 não liga.
+- ⚠️ O `monitoring_password` é a password do role: não o copiar para fora da
+  VM1 nem para pastas sem `umask 077`; se se perder ou vazar, gerar outra e
+  correr de novo o script (faz `ALTER ROLE`) e atualizar o secret.
 
 Para refazer noutra máquina:
 
@@ -44,6 +47,18 @@ Secret `MONITORING_DSN` = `postgresql+psycopg://monitoring_writer:<password>@10.
 Corre sozinha no merge (`monitoring.yml`). Grafana em `http://10.17.0.240:3000`
 (admin / secret `GRAFANA_ADMIN_PASSWORD`; cópia em `~/grafana_admin_password` na VM2). Prometheus e Alertmanager só em
 localhost: `ssh -L 9090:localhost:9090 -L 9093:localhost:9093 admin@10.17.0.240`.
+
+## Referência do drift
+
+`configs/drift_reference.json` é o perfil dos dados de treino (2022–2023)
+contra o qual o `drift.py` compara o tráfego live. Quando o modelo em produção
+passar a ser treinado com mais meses (ex.: o `dvc_ingest.yml` acrescenta 2024),
+regenerar e fazer PR:
+
+```bash
+uv run dvc pull data/processed/flights.parquet.dvc
+uv run python -m monitoring.drift reference --data data/processed/flights.parquet
+```
 
 ## Rollback (decisão 12: sempre à mão)
 
