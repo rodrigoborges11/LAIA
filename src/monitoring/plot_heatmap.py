@@ -7,6 +7,7 @@ over the last 24h (live mode), and saves a heatmap PNG.
 Usage:
     python -m monitoring.plot_heatmap --output heatmap.png --hours 24
     python -m monitoring.plot_heatmap --output heatmap.png --hours 6 --mode live
+    python -m monitoring.plot_heatmap --run-id <mlflow_run_id> --output heatmap.png
 """
 
 import argparse
@@ -27,6 +28,31 @@ from monitoring.subgroup_metrics import (
     compute_all_metrics,
     load_predictions_labels,
 )
+
+
+def fetch_mlflow_metrics(
+    run_id: str, tracking_uri: str | None = None
+) -> dict[str, float]:
+    """Fetch subgroup metrics from an MLflow run.
+
+    Returns dict with keys:
+    - subgroup.carrier.<carrier>.macro_f1
+    - subgroup.origin.<origin>.macro_f1
+    """
+    import mlflow
+
+    if tracking_uri:
+        mlflow.set_tracking_uri(tracking_uri)
+
+    client = mlflow.tracking.MlflowClient()
+    run = client.get_run(run_id)
+
+    metrics = {}
+    for key, value in run.data.metrics.items():
+        if key.startswith("subgroup.carrier.") or key.startswith("subgroup.origin."):
+            metrics[key] = float(value)
+
+    return metrics
 
 
 def plot_heatmap(
@@ -81,41 +107,60 @@ def main() -> int:
     p.add_argument("--hours", type=int, default=24)
     p.add_argument("--output", default="heatmap.png")
     p.add_argument("--dsn", help="Postgres DSN (overrides env)")
+    p.add_argument("--run-id", help="MLflow run ID to fetch subgroup metrics from")
+    p.add_argument("--tracking-uri", help="MLflow tracking URI (overrides env)")
     args = p.parse_args()
 
-    dsn = args.dsn or os.getenv("MONITORING_DSN")
-    if not dsn:
-        print("MONITORING_DSN not set", file=sys.stderr)
-        return 1
+    # If --run-id provided, fetch from MLflow
+    if args.run_id:
+        try:
+            metrics = fetch_mlflow_metrics(args.run_id, args.tracking_uri)
+            if not metrics:
+                print(
+                    f"No subgroup metrics found in MLflow run {args.run_id}",
+                    file=sys.stderr,
+                )
+                return 1
+        except Exception as e:
+            print(f"ERROR fetching from MLflow: {e}", file=sys.stderr)
+            return 1
+    else:
+        # Fallback to Postgres (live mode)
+        dsn = args.dsn or os.getenv("MONITORING_DSN")
+        if not dsn:
+            print(
+                "MONITORING_DSN not set (required when --run-id not provided)",
+                file=sys.stderr,
+            )
+            return 1
 
-    engine = create_engine(dsn, future=True)
+        engine = create_engine(dsn, future=True)
 
-    try:
-        load_predictions_labels(engine, mode=args.mode, hours=args.hours)
+        try:
+            load_predictions_labels(engine, mode=args.mode, hours=args.hours)
+            metrics = compute_all_metrics(mode=args.mode, hours=args.hours)
+        except Exception as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
 
-        metrics = compute_all_metrics(mode=args.mode, hours=args.hours)
+    # Extract carrier/origin metrics from the flat dict
+    carrier_metrics = {
+        k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
+        for k, v in metrics.items()
+        if k.startswith("subgroup.carrier.")
+    }
+    origin_metrics = {
+        k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
+        for k, v in metrics.items()
+        if k.startswith("subgroup.origin.")
+    }
 
-        # Extract carrier/origin metrics from the flat dict
-        carrier_metrics = {
-            k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
-            for k, v in metrics.items()
-            if k.startswith("subgroup.carrier.")
-        }
-        origin_metrics = {
-            k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
-            for k, v in metrics.items()
-            if k.startswith("subgroup.origin.")
-        }
-
-        if not carrier_metrics and not origin_metrics:
-            print("No data in time window, nothing to plot")
-            return 0
-
-        plot_heatmap(carrier_metrics, origin_metrics, Path(args.output), args.hours)
+    if not carrier_metrics and not origin_metrics:
+        print("No subgroup metrics found, nothing to plot")
         return 0
-    except Exception as e:
-        print(f"ERROR: {e}", file=sys.stderr)
-        return 1
+
+    plot_heatmap(carrier_metrics, origin_metrics, Path(args.output), args.hours)
+    return 0
 
 
 if __name__ == "__main__":

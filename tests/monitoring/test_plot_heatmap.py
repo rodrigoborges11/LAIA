@@ -25,9 +25,6 @@ def test_load_predictions_labels():
             "true_class": ["on_time", "moderate_delay"],
         }
     )
-    import pandas as pd_real
-
-    pd_real.read_sql = MagicMock(return_value=mock_df)
 
     with patch("monitoring.subgroup_metrics.pd.read_sql", return_value=mock_df):
         df = load_predictions_labels(mock_engine, mode="live", hours=24)
