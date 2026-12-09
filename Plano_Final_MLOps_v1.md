@@ -80,7 +80,7 @@ Cada ponto está depois marcado nas tarefas abaixo com `[fb]`.
 - MLflow + Postgres na VM1 (`10.17.0.236:5000`) com proxy de artefactos
 - API FastAPI com `POST /classify` + `GET /health`, imagem Docker em GHCR, deployada na VM2 (`10.17.0.240:8080`; a 8000 está bloqueada nas VMs 10.17.0.x)
 - CI de testes em PRs e push (ruff + pre-commit + pytest)
-- Workflows encadeados: `train.yml` (merge na `main` em `src/pipeline/` ou dados) → `build.yml` (imagem `:staging`; também corre sozinho em merges que mexem na API ou na imagem) → `promote.yml` (staging na VM1:8001 + contract tests → promove se for melhor ou o mesmo modelo, senão a produção fica) → `deploy.yml` (`:production` na VM2, só depois de uma promoção). Falta ligar o quality gate do Duarte no `train.yml`
+- Workflows encadeados: `train.yml` (merge na `main` em `src/pipeline/` ou dados) → `build.yml` (imagem `:staging`; também corre sozinho em merges que mexem na API ou na imagem) → `promote.yml` (staging na VM1:8001 + contract tests → promove se for melhor ou o mesmo modelo, senão a produção fica) → `deploy.yml` (`:production` na VM2, só depois de uma promoção). O quality gate do Duarte corre no `train.yml` antes de pôr o modelo em `staging` (#30)
 - Dados versionados com DVC, remote SSH na VM1
 - Runners self-hosted em ambas as VMs
 - `docker-compose.dev.yml` com MLflow + API para desenvolvimento local
@@ -246,7 +246,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Domingo 6**
 
-- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; falta só o passo do gate, à espera do PR #30): antes, o `train.yml` deixava o modelo em `staging` e a cadeia parava aí, e o `build.yml` só corria à mão com o modelo `production`. Ficou assim:
+- [x] **Ligar a cadeia CI/CD de ponta a ponta** (7 Dez; o passo do gate entrou com o PR #30 a 8 Dez): antes, o `train.yml` deixava o modelo em `staging` e a cadeia parava aí, e o `build.yml` só corria à mão com o modelo `production`. Ficou assim:
   `train.yml` → `build.yml` (imagem `:staging`) → `promote_staging.yml` (contract tests + gate → `production`) → `deploy.yml` (`:production`)
   - `build.yml` corre sozinho (`workflow_run`) depois do `train.yml` e gera `laia-serving:staging` com o modelo `@staging` (hoje só gera `:latest` e `:<sha>` com o `@production`)
   - `promote.yml` (o `promote_staging.yml` da tarefa seguinte), ao promover, põe também a tag `:production` na imagem que passou
@@ -269,7 +269,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Segunda 7**
 
 - [ ] **Prometheus + Grafana na VM2** `[enunciado 3C]`: compose `docker/monitoring.compose.yml` com Prometheus (scrape `/metrics` da API a cada 15 s), Grafana (dashboards), Alertmanager (emails)
-- [ ] API expõe `/metrics` via `prometheus-fastapi-instrumentator` (histogram de latência, counter de pedidos, counter de predictions por classe, counter de erros)
+- [x] API expõe `/metrics` via `prometheus-fastapi-instrumentator` (feito pelo Tiago na API, com contadores por `mode`) (histogram de latência, counter de pedidos, counter de predictions por classe, counter de erros)
 - [ ] Métricas **por subgrupo** `[enunciado 3C]`: gauges `prediction_rate{carrier, origin, class}` e `rolling_macro_f1_24h{carrier}` / `{origin}` para **top-10 carriers + top-20 aeroportos**; tudo o resto agregado num label `other` (decisão 6, senão o Grafana fica ilegível com 372 aeroportos); alimentadas pelo script do Duarte via textfile collector
 - [ ] Dashboard Grafana base com: pedidos/s, latência p50/p95, taxa de erros, predictions por classe, macro-F1 24 h
 
