@@ -3,6 +3,7 @@ import logging
 import pandas as pd
 from fastapi import FastAPI, Request
 from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
 from starlette.concurrency import run_in_threadpool
 
 from serving import metrics
@@ -15,14 +16,19 @@ from serving.schemas import KNOWN_MODES, ClassifyRequest, ClassifyResponse
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
 
+# Up to the leaderboard's 30 s limit, with 5 s (the alert) as a bound
+LATENCY_BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
+
 app = FastAPI(title="Flight Delay Severity API")
 model = load_model()
 
 # GET /metrics for Prometheus: latency, requests and status codes per endpoint.
 # /metrics itself is left out so the scrapes do not count as traffic.
-Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(
-    app, include_in_schema=False
-)
+# The default latency buckets stop at 1 s, so a p95 above that reads as 1 s
+# and the 5 s alert (LatencyRegression) could never fire (review of #39)
+Instrumentator(excluded_handlers=["/metrics"]).add(
+    instrumentator_metrics.default(latency_lowr_buckets=LATENCY_BUCKETS)
+).instrument(app).expose(app, include_in_schema=False)
 
 
 @app.get("/health")

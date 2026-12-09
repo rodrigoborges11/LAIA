@@ -1,0 +1,90 @@
+name: Monitoring
+
+# Prometheus, Grafana, Alertmanager and node-exporter on VM2, next to the API.
+# Runs when their configuration changes on main, or by hand. Grafana's admin
+# password comes from the GRAFANA_ADMIN_PASSWORD secret.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docker/monitoring/**"
+      - ".github/workflows/monitoring.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm2]
+    permissions:
+      contents: read
+    env:
+      TEXTFILE_DIR: /home/admin/laia-textfile
+    steps:
+      - uses: actions/checkout@v4
+
+      # Where monitoring/compute_rolling_f1.py writes (rolling_f1.yml)
+      - name: Prepare textfile folder
+        run: mkdir -p "$TEXTFILE_DIR"
+
+      # Email for the alerts (decision 8), only when the SMTP secrets exist:
+      # Alertmanager cannot read environment variables, so its config is
+      # written here; the password goes to a file it reads, never to the YAML.
+      # Without them the committed config stays (alerts in Grafana and :9093)
+      - name: Alertmanager email
+        env:
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_SMARTHOST: ${{ secrets.SMTP_SMARTHOST }}
+          ALERT_EMAILS: ${{ secrets.ALERT_EMAILS }}
+        run: |
+          if [ -z "$SMTP_USERNAME" ] || [ -z "$SMTP_PASSWORD" ] || [ -z "$ALERT_EMAILS" ]; then
+            echo "No SMTP secrets: alerts without email"
+            exit 0
+          fi
+          dir=docker/monitoring/alertmanager
+          printf '%s' "$SMTP_PASSWORD" > "$dir/smtp_password"
+          chmod 644 "$dir/smtp_password"  # read by the container's user (nobody)
+          # Written aside, checked, then moved: a failed step leaves the
+          # previous config in place (review of #39)
+          cat > "$dir/alertmanager.yml.new" <<EOF
+          global:
+            smtp_smarthost: "${SMTP_SMARTHOST:-smtp.gmail.com:587}"
+            smtp_from: "LAIA alerts <$SMTP_USERNAME>"
+            smtp_auth_username: "$SMTP_USERNAME"
+            smtp_auth_password_file: /etc/alertmanager/smtp_password
+            smtp_require_tls: true
+          route:
+            receiver: team
+            group_by: [alertname]
+            group_wait: 30s
+            repeat_interval: 4h
+          receivers:
+            - name: team
+              email_configs:
+                - to: "$ALERT_EMAILS"
+                  send_resolved: true
+          EOF
+          docker run --rm -v "$PWD/$dir:/etc/alertmanager" --entrypoint amtool \
+            prom/alertmanager:v0.28.1 check-config /etc/alertmanager/alertmanager.yml.new
+          mv "$dir/alertmanager.yml.new" "$dir/alertmanager.yml"
+          echo "Alert emails to: $(echo "$ALERT_EMAILS" | tr ',' '\n' | wc -l) address(es)"
+
+      # Recreated so the new configuration files are read; the data stays
+      # in the volumes
+      - name: Start the stack
+        env:
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: docker compose -f docker/monitoring/compose.yml up -d --force-recreate --remove-orphans
+
+      - name: Check Prometheus sees the API
+        run: |
+          # up{job="laia-api"} is 1 once a scrape of the API succeeded
+          for _ in $(seq 20); do
+            if curl -s --get http://localhost:9090/api/v1/query \
+                --data-urlencode 'query=up{job="laia-api"}' | grep -q '"1"\]'; then
+              echo "Prometheus scrapes the API"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker logs --tail 30 laia-prometheus
+          exit 1

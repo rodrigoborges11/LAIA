@@ -13,3 +13,4 @@ mlflow.db
 .env
 model/*
 !model/.gitkeep
+docker/monitoring/alertmanager/smtp_password

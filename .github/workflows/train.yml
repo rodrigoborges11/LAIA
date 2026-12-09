@@ -17,6 +17,10 @@ on:
         description: "Promover para staging após treino"
         type: boolean
         default: true
+      final:
+        description: "Run final (--final): CV, teste jul-dez uma vez, regista o modelo treinado com 2022+2023"
+        type: boolean
+        default: false
 
 env:
   TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
@@ -61,14 +65,17 @@ jobs:
           set -e
           set -o pipefail
           # Capture run_id from training output (tee to see logs, grep to extract run_id)
+          # PYTHONPATH: the code of this commit, not the one baked into the
+          # image. On a merge that changes src/pipeline, images.yml rebuilds
+          # the image in parallel and :latest is still the old one here.
           RUN_ID=$(docker run --rm \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD:/repo" -w /repo \
+            -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
             "$TRAINING_IMAGE" \
             --data "$DATA_PATH" \
-            --register --cv 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
+            --register --cv ${{ inputs.final && '--final' || '' }} 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "Training run_id: $RUN_ID"
 
