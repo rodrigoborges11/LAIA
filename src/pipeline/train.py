@@ -5,6 +5,7 @@ uv run python -m pipeline.train --data data/processed/flights.parquet --register
 uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
 uv run python -m pipeline.train --cv
 uv run python -m pipeline.train --cv --hist-features
+uv run python -m pipeline.train --data data/processed/flights.parquet --final --register
 """
 
 import argparse
@@ -14,9 +15,11 @@ import time
 from pathlib import Path
 
 import pandas as pd
+from mlflow import MlflowClient
 
 from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
+from monitoring.subgroup_metrics import TOP_CARRIERS, TOP_ORIGINS, compute_subgroup_f1
 from pipeline.cv import cross_validate
 from pipeline.data import temporal_split
 from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC, fit_columns
@@ -60,7 +63,15 @@ def parse_args(argv=None) -> argparse.Namespace:
         action="store_true",
         help="features históricas dos 30 dias anteriores (pipeline/history.py)",
     )
+    p.add_argument(
+        "--final",
+        action="store_true",
+        help="modelo final: avalia uma vez no teste (métricas test_*) com o modelo "
+        "treinado até --test-start e regista o retreinado com tudo (implica --cv)",
+    )
     args = p.parse_args(argv)
+    # The quality gate reads cv_fold_* from the final run too
+    args.cv = args.cv or args.final
     args.drop = ALWAYS_DROP + [c for c in args.drop if c not in ALWAYS_DROP]
     return args
 
@@ -96,11 +107,31 @@ def api_like(x: pd.DataFrame) -> pd.DataFrame:
     return x.assign(FL_DATE=x["FL_DATE"].dt.strftime("%Y-%m-%d"))
 
 
+def subgroup_metrics(data: pd.DataFrame, y_pred) -> dict[str, float]:
+    """Macro-F1 per carrier (top 10) and origin airport (top 20), rest as "other".
+
+    Same function and names as the monitoring of live traffic
+    (subgroup.carrier.AA.macro_f1), so the two can be compared.
+    """
+    # str, not category: compute_subgroup_f1 puts "other" in the column
+    df = pd.DataFrame(
+        {
+            "true_class": data["target"].astype(str).to_numpy(),
+            "predicted_class": y_pred,
+            "carrier": data["OP_UNIQUE_CARRIER"].astype(str).to_numpy(),
+            "origin": data["ORIGIN"].astype(str).to_numpy(),
+        }
+    )
+    return compute_subgroup_f1(df, "carrier", TOP_CARRIERS) | compute_subgroup_f1(
+        df, "origin", TOP_ORIGINS
+    )
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     df = pd.read_parquet(args.data)
-    # The test split is only used once, at the end, never for model selection.
-    train, val, _ = temporal_split(df, args.val_start, args.test_start)
+    # The test split is only used by --final, once, never for model selection.
+    train, val, test = temporal_split(df, args.val_start, args.test_start)
 
     params = {}
     if args.model == "lightgbm":
@@ -113,12 +144,30 @@ def main(argv=None) -> None:
         args.model, drop=args.drop, hist_features=args.hist_features, **params
     )
 
-    start = time.perf_counter()
-    model.fit(train[fit_columns(args.hist_features)], train["target"].astype(str))
-    fit_seconds = time.perf_counter() - start
+    def fit(data: pd.DataFrame) -> float:
+        start = time.perf_counter()
+        model.fit(data[fit_columns(args.hist_features)], data["target"].astype(str))
+        return time.perf_counter() - start
 
-    y_pred = model.predict(val[INPUT_COLUMNS])
-    metrics, figure = compute_classification_metrics(val["target"].astype(str), y_pred)
+    def evaluate(data: pd.DataFrame, prefix: str = ""):
+        y_pred = model.predict(data[INPUT_COLUMNS])
+        metrics, figure = compute_classification_metrics(
+            data["target"].astype(str), y_pred
+        )
+        return {prefix + k: v for k, v in metrics.items()}, figure, y_pred
+
+    if args.final:
+        fit(pd.concat([train, val]))  # 2022 + Jan-Jun 2023
+        # The only look at the test set. No validation macro_f1: Jan-Jun 2023
+        # is inside the registered model's training data.
+        metrics, figure, y_pred = evaluate(test, "test_")
+        metrics |= subgroup_metrics(test, y_pred)
+        fit_seconds = fit(df)  # 2022 + 2023: the model that is registered
+        sizes = {"n_train": len(df), "n_test": len(test)}
+    else:
+        fit_seconds = fit(train)
+        metrics, figure, _ = evaluate(val)
+        sizes = {"n_train": len(train), "n_val": len(val)}
     metrics["fit_seconds"] = fit_seconds
     if args.cv:
         metrics |= cross_validate(
@@ -140,9 +189,9 @@ def main(argv=None) -> None:
             "drop": ",".join(args.drop) or "none",
             # A param, not a tag: log_training_run (common/) takes no extra tags.
             "experiment": args.experiment,
-            "n_train": len(train),
-            "n_val": len(val),
+            **sizes,
             "cv": args.cv,
+            "final": args.final,
             "hist_features": args.hist_features,
             **params,
         },
@@ -156,6 +205,9 @@ def main(argv=None) -> None:
         register_model=args.register,
         skops_trusted_types=SKOPS_TRUSTED_TYPES,
     )
+    if args.final:
+        # A tag, as the plan asks; log_training_run (common/) takes no extra tags
+        MlflowClient().set_tag(run_id, "final", "true")
     print(f"run {run_id}: " + ", ".join(f"{k}={v:.4f}" for k, v in metrics.items()))
 
 
