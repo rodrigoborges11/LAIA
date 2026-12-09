@@ -36,6 +36,23 @@ LABELS_STORE_ERRORS = Counter(
     "Label deliveries that could not be stored",
 )
 
+# Writes to the monitoring tables in Postgres (serving/store.py), by table
+MONITORING_ROWS_WRITTEN = Counter(
+    "laia_monitoring_rows_written",
+    "Rows sent to the monitoring tables, by table (repeats are skipped there)",
+    ["table"],
+)
+MONITORING_STORE_ERRORS = Counter(
+    "laia_monitoring_store_errors",
+    "Batches that could not be written to the monitoring tables, by table",
+    ["table"],
+)
+MONITORING_STORE_DROPPED = Counter(
+    "laia_monitoring_store_dropped",
+    "Batches dropped because the write queue was full, by table",
+    ["table"],
+)
+
 
 def mode_label(mode: object) -> str:
     """Maps a request's mode to sandbox, live or other."""

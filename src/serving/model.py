@@ -18,6 +18,19 @@ class DummyModel:
         return ["on_time"] * len(flights)
 
 
+def registered_version(path: str | None = None) -> str | None:
+    """Registry version of the model baked into the image, or None.
+
+    build.yml writes it next to the model (registered_version.txt); it is
+    stored with each prediction so the F1 can be split by model version.
+    """
+    path = path or os.getenv("MODEL_PATH")
+    version_file = Path(path) / "registered_version.txt" if path else None
+    if version_file is None or not version_file.is_file():
+        return None
+    return version_file.read_text().strip() or None
+
+
 def load_model(path: str | None = None):
     """Loads the MLflow model in MODEL_PATH, or the dummy model if there is none.
 
