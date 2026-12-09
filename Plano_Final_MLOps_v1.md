@@ -227,7 +227,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Terça 8**
 
 - [ ] Escrever a secção "Inference API" dentro do capítulo 3 do relatório (schemas, validação, handling do sandbox, formato do leaderboard, robustez do `/labels`)
-- [ ] Preparar demo: `curl` manual à API com sample real e mostrar a resposta no formato correto
+- [x] Preparar demo: `curl` manual à API com sample real e mostrar a resposta no formato correto — `scripts/demo_api.sh` (health, voo real, nulos/valores nunca vistos, 422, `/labels`, `/metrics`), com `mode="demo"` para não se misturar com o live
 
 **Quarta 9**
 
