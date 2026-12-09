@@ -167,23 +167,23 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Sábado 5**
 
 - [ ] Adicionar `accuracy` como métrica no treino (a par do macro-F1, F1 por classe, matriz de confusão) · útil para o leaderboard que também mostra accuracy
-- [ ] Preparar o **quality gate** `[fb]`: script `src/quality_gate.py` que recebe `run_id` e devolve (**nomes de métricas revistos 6 dez** para os que o Alex loga com `--eval-test`):
+- [x] Preparar o **quality gate** `[fb]`: script `src/monitoring/quality_gate.py` que recebe `run_id` e devolve (**nomes de métricas revistos 6 dez** para os que o Alex loga com `--eval-test`):
   - `test_macro_f1 > 0,35` (mínimo absoluto, acima da referência 0,29; teste jul-dez 2023 avaliado uma vez antes do retreino final)
   - `test_macro_f1 > current_production_test_macro_f1 - 0,01` (não piora mais de 1 ponto no mesmo test set)
   - `test_f1_severe_delay > 0,15` (classe mais rara não se desmancha)
   - Em cada CV fold (`cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`), nenhum abaixo de 0,32 (estabilidade temporal)
-- [ ] Integrar no `train.yml`: só promove a `staging` se o gate passar; caso contrário, falha o job com mensagem clara
-- [ ] Esquema no Postgres para `predictions` e `labels` (ver decisão a fechar; proposta: schema `monitoring` no mesmo Postgres do MLflow)
+- [x] Integrar no `train.yml`: só promove a `staging` se o gate passar; caso contrário, falha o job com mensagem clara
+- [x] Esquema no Postgres para `predictions` e `labels` (schema `monitoring` no mesmo Postgres do MLflow)
 
 **Domingo 6**
 
-- [ ] Métricas **por subgrupo** no treino `[enunciado 3C]`: macro-F1 por `OP_UNIQUE_CARRIER` (top 10 carriers) e por `ORIGIN` (top 20 aeroportos); registar no MLflow como `subgroup.carrier.AA.macro_f1 = 0,37` etc.
-- [ ] Figura adicional: heatmap dos F1 por subgrupo (eixo = carrier, cor = F1)
-- [ ] Documentar as convenções de tags/métricas no `docs/mlflow_conventions.md`
+- [x] Métricas **por subgrupo** no treino `[enunciado 3C]`: macro-F1 por `OP_UNIQUE_CARRIER` (top 10 carriers) e por `ORIGIN` (top 20 aeroportos); registar no MLflow como `subgroup.carrier.AA.macro_f1 = 0,37` etc.
+- [x] Figura adicional: heatmap dos F1 por subgrupo (eixo = carrier, cor = F1) — PR #40
+- [x] Documentar as convenções de tags/métricas no `docs/mlflow_conventions.md`
 
 **Segunda 7**
 
-- [ ] Script `src/monitoring/compute_rolling_f1.py` que lê o Postgres, filtra `mode='live'`, calcula macro-F1 das últimas 24 h e por subgrupo, e escreve num ficheiro que o Prometheus apanha via textfile collector
+- [x] Script `src/monitoring/compute_rolling_f1.py` que lê o Postgres, filtra `mode='live'`, calcula macro-F1 das últimas 24 h e por subgrupo, e escreve num ficheiro que o Prometheus apanha via textfile collector
 - [ ] Promover a `staging` o modelo final do Alex; registar no log
 
 **Terça 8**
