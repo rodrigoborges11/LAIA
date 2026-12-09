@@ -134,3 +134,6 @@ jobs:
       contents: read
       packages: read
     uses: ./.github/workflows/deploy.yml
+    # A called workflow gets no secrets unless passed: without this the API
+    # started without MONITORING_DSN (first deploy after #39)
+    secrets: inherit
