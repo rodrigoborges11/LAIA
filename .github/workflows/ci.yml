@@ -28,3 +28,14 @@ jobs:
 
       - name: Tests
         run: uv run pytest
+
+      # Prometheus config and alert rules: syntax, and the unit tests that
+      # check each alert fires (or stays quiet) on made-up series
+      - name: Alert rules (promtool)
+        run: |
+          docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus" \
+            --entrypoint promtool prom/prometheus:v3.5.0 \
+            check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/docker/monitoring/prometheus:/etc/prometheus" \
+            -w /etc/prometheus/tests --entrypoint promtool prom/prometheus:v3.5.0 \
+            test rules rules_test.yml

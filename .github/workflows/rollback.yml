@@ -1,0 +1,106 @@
+name: Rollback
+
+# Manual rollback (decision 12: never automatic, a person confirms). Puts an
+# earlier serving image back in production, with the model baked into it:
+# re-tag :production, point @production at that model version, deploy to VM2
+# and check that VM2 serves it. Procedure and timing in docs/runbook.md.
+#
+# image_tag empty: the image that was in production before the last
+# promotion (:previous-production). Otherwise the commit SHA of a Build run
+# (each Build pushes laia-serving:<sha>).
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Tag da imagem (SHA do commit de um Build); vazio = a anterior à última promoção"
+        required: false
+        default: ""
+      model_version:
+        description: "Só para imagens antigas sem registered_version.txt: versão do modelo no Registry"
+        required: false
+        default: ""
+
+# Never at the same time as a build or a promotion
+concurrency:
+  group: model-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/laia-serving
+  TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+  MLFLOW_TRACKING_URI: http://localhost:5000
+
+jobs:
+  retag:
+    runs-on: [self-hosted, vm1]
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.target.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image and model to go back to
+        id: target
+        env:
+          TAG: ${{ inputs.image_tag || 'previous-production' }}
+          MODEL_VERSION: ${{ inputs.model_version }}
+        run: |
+          docker pull -q "$IMAGE:$TAG"
+          docker pull -q "$TRAINING_IMAGE"
+          version=$(docker run --rm --entrypoint cat "$IMAGE:$TAG" \
+            /app/model/registered_version.txt 2>/dev/null || true)
+          version="${MODEL_VERSION:-$version}"
+          if [ -z "$version" ]; then
+            echo "::error::$IMAGE:$TAG has no registered_version.txt; give model_version"
+            exit 1
+          fi
+          current=$(docker run --rm --entrypoint cat "$IMAGE:production" \
+            /app/model/registered_version.txt 2>/dev/null || echo "?")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          {
+            echo "### Rollback by @${{ github.actor }}"
+            echo "- from: \`:production\`, model v$current"
+            echo "- to: \`:$TAG\`, model v$version"
+            echo "- started: $(date -u +%H:%M:%S) UTC"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Re-tag the image and the model alias
+        env:
+          SOURCE_TAG: ${{ env.TAG }}
+        run: scripts/promote_to_production.sh "${{ steps.target.outputs.version }}"
+
+  deploy:
+    needs: retag
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy.yml
+
+  # VM2 must serve the model we went back to, not just be up
+  verify:
+    needs: [retag, deploy]
+    runs-on: [self-hosted, vm2]
+    steps:
+      - name: Check VM2
+        env:
+          EXPECTED: ${{ needs.retag.outputs.version }}
+        run: |
+          for _ in $(seq 30); do
+            if curl -sf http://localhost:8080/health | grep -q Pipeline; then break; fi
+            sleep 2
+          done
+          curl -s http://localhost:8080/health; echo
+          served=$(docker exec laia-serving cat /app/model/registered_version.txt)
+          echo "VM2 serves model v$served (expected v$EXPECTED)"
+          echo "- VM2 serves model v$served, done at $(date -u +%H:%M:%S) UTC" >> "$GITHUB_STEP_SUMMARY"
+          [ "$served" = "$EXPECTED" ]

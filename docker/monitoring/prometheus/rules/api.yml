@@ -1,0 +1,32 @@
+groups:
+  - name: api
+    rules:
+      # The leaderboard counts any failed request against us
+      - alert: ApiDown
+        expr: up{job="laia-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "API on VM2 not answering Prometheus for 2 minutes"
+
+      - alert: LatencyRegression
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="laia-api", handler="/classify"}[10m]))
+          ) > 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "p95 of /classify is {{ $value | printf \"%.1f\" }} s (> 5 s)"
+
+      - alert: ApiErrors
+        expr: |
+          sum(rate(http_requests_total{job="laia-api", status=~"5.."}[10m]))
+            / sum(rate(http_requests_total{job="laia-api"}[10m])) > 0.01
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the API requests end in 5xx (> 1 %)"

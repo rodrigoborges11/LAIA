@@ -1,0 +1,151 @@
+# promtool test rules docker/monitoring/prometheus/tests/rules_test.yml
+rule_files:
+  - ../rules/model.yml
+  - ../rules/api.yml
+
+evaluation_interval: 1m
+
+tests:
+  # A carrier below 0.25 with 80 flights pages; one with 20 flights does not
+  - interval: 1m
+    input_series:
+      - series: 'laia_subgroup_macro_f1{group="carrier",value="AA",window="24h",instance="n",job="node"}'
+        values: "0.20x10"
+      - series: 'laia_subgroup_flights{group="carrier",value="AA",window="24h",instance="n",job="node"}'
+        values: "80x10"
+      - series: 'laia_subgroup_macro_f1{group="carrier",value="ZZ",window="24h",instance="n",job="node"}'
+        values: "0.10x10"
+      - series: 'laia_subgroup_flights{group="carrier",value="ZZ",window="24h",instance="n",job="node"}'
+        values: "20x10"
+      - series: 'node_textfile_mtime_seconds{file="/textfile/laia_rolling_f1.prom",instance="n",job="node"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SubgroupDegradation
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              group: carrier
+              value: AA
+              window: "24h"
+              instance: n
+              job: node
+            exp_annotations:
+              summary: "Macro-F1 of carrier AA is 0.200 (< 0.25, > 50 flights in 24 h)"
+
+  # Live F1 below 0.32 alerts only after 2 h, and not from a stale file
+  - interval: 5m
+    input_series:
+      - series: 'rolling_macro_f1_24h{instance="n",job="node"}'
+        values: "0.30x40"
+      - series: 'node_textfile_mtime_seconds{file="/textfile/laia_rolling_f1.prom",instance="n",job="node"}'
+        values: "0+300x40"
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: PerformanceDegradation
+        exp_alerts: []
+      - eval_time: 2h10m
+        alertname: PerformanceDegradation
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: n
+              job: node
+            exp_annotations:
+              summary: "Live macro-F1 (24 h) is 0.300, below 0.32 for 2 h"
+
+  - interval: 5m
+    input_series:
+      - series: 'rolling_macro_f1_24h{instance="n",job="node"}'
+        values: "0.30x60"
+      # The file stopped being written at t=0
+      - series: 'node_textfile_mtime_seconds{file="/textfile/laia_rolling_f1.prom",instance="n",job="node"}'
+        values: "0x60"
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: PerformanceDegradation
+        exp_alerts: []
+
+  # PSI above 0.25 on an input feature, while the job is running
+  - interval: 10m
+    input_series:
+      - series: 'laia_drift_psi{feature="origin",instance="n",job="node"}'
+        values: "0.40x6"
+      - series: 'laia_drift_psi{feature="carrier",instance="n",job="node"}'
+        values: "0.02x6"
+      - series: 'laia_drift_last_run_timestamp_seconds{instance="n",job="node"}'
+        values: "0+600x6"
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: InputDrift
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              feature: origin
+              instance: n
+              job: node
+            exp_annotations:
+              summary: "Input drift on origin: PSI 0.40 (> 0.25) against the training data"
+      - eval_time: 30m
+        alertname: MonitoringStale
+        exp_alerts: []
+
+  - interval: 1h
+    input_series:
+      - series: 'laia_drift_last_run_timestamp_seconds{instance="n",job="node"}'
+        values: "0x6"
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: MonitoringStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: n
+              job: node
+            exp_annotations:
+              summary: "Drift and rolling F1 not updated for more than 3 h"
+
+  # 2 % of requests fail for 10 min
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="laia-api",handler="/classify",status="2xx"}'
+        values: "0+98x30"
+      - series: 'http_requests_total{job="laia-api",handler="/classify",status="5xx"}'
+        values: "0+2x30"
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: ApiErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "2% of the API requests end in 5xx (> 1 %)"
+
+    promql_expr_test:
+      - expr: laia:macro_f1_drop_24h
+        eval_time: 0m
+        exp_samples: []
+
+  # p95 of /classify around 7.5 s for 15 min (buckets up to 30 s, as in
+  # serving/app.py; with the old ones, up to 1 s, this could never fire)
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="1.0"}'
+        values: "0+0x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="5.0"}'
+        values: "0+0x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="10.0"}'
+        values: "0+10x20"
+      - series: 'http_request_duration_seconds_bucket{job="laia-api",handler="/classify",method="POST",le="+Inf"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: LatencyRegression
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: LatencyRegression
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "p95 of /classify is 9.8 s (> 5 s)"

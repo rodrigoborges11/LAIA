@@ -159,3 +159,32 @@ def test_write_prometheus_textfile_atomic(tmp_path):
     # No .tmp file should remain
     tmp_files = list(output_dir.glob("*.tmp"))
     assert len(tmp_files) == 0
+
+
+def test_subgroup_series_has_labels_and_volume():
+    from monitoring.compute_rolling_f1 import subgroup_series
+
+    # AA: 60 flights, all wrong; DL: 5 flights, too few for an F1
+    df = pd.DataFrame(
+        {
+            "predicted_class": ["on_time"] * 60 + ["on_time"] * 5,
+            "true_class": ["severe_delay"] * 60 + ["on_time"] * 5,
+            "carrier": ["AA"] * 60 + ["DL"] * 5,
+            "origin": ["JFK"] * 65,
+        }
+    )
+
+    lines = subgroup_series(df, "24h")
+
+    aa = 'group="carrier",value="AA",window="24h"'
+    assert f"laia_subgroup_flights{{{aa}}} 60" in lines
+    assert f"laia_subgroup_macro_f1{{{aa}}} 0.000000" in lines
+    dl = 'group="carrier",value="DL",window="24h"'
+    assert f"laia_subgroup_flights{{{dl}}} 5" in lines
+    assert not any(line.startswith(f"laia_subgroup_macro_f1{{{dl}}}") for line in lines)
+
+
+def test_subgroup_series_empty():
+    from monitoring.compute_rolling_f1 import subgroup_series
+
+    assert subgroup_series(pd.DataFrame(columns=["carrier", "origin"]), "24h") == []
