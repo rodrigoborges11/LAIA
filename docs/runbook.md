@@ -45,6 +45,43 @@ Corre sozinha no merge (`monitoring.yml`). Grafana em `http://10.17.0.240:3000`
 (admin / secret `GRAFANA_ADMIN_PASSWORD`; cópia em `~/grafana_admin_password` na VM2). Prometheus e Alertmanager só em
 localhost: `ssh -L 9090:localhost:9090 -L 9093:localhost:9093 admin@10.17.0.240`.
 
-## Rollback
+## Rollback (decisão 12: sempre à mão)
 
-Por escrever (tarefa de terça 8).
+Quando: o modelo ou a imagem em produção estão piores do que os anteriores
+(alerta `PerformanceDegradation`/`SubgroupDegradation` logo a seguir a uma
+promoção, 5xx depois de um deploy). Se o problema é drift dos dados, voltar
+atrás não ajuda: o modelo anterior viu os mesmos dados antigos.
+
+1. Actions → **Rollback** → Run workflow:
+   - `image_tag` vazio: volta à imagem que estava antes da última promoção
+     (`:previous-production`)
+   - ou o SHA do commit de uma run do **Build** (cada uma publica
+     `laia-serving:<sha>`; na VM1 `docker image ls ghcr.io/rodrigoborges11/laia-serving`
+     mostra as que lá estão)
+   - `model_version` só para imagens antigas sem `registered_version.txt`
+2. O workflow faz, sem mais nada:
+   - re-tag da imagem para `:production` (a que sai fica `:previous-production`)
+   - alias `@production` na versão do modelo que está dentro da imagem
+   - `deploy.yml` na VM2
+   - verifica que a VM2 serve essa versão (`/health` com `Pipeline` e
+     `registered_version.txt`); o resumo da run tem quem, de onde, para onde
+     e a hora de início e de fim
+3. Rollback do rollback: correr outra vez com `image_tag` vazio.
+
+Não corre ao mesmo tempo que um Build ou um Promote (`concurrency: model-release`).
+
+Teste (objetivo < 5 min): a preencher depois do primeiro teste real.
+
+## Alertas por email
+
+Os alertas disparam sempre (Grafana, Prometheus, Alertmanager). Para irem
+por email, três secrets do repo; o próximo `monitoring.yml` lê-os:
+
+- `SMTP_USERNAME`: o endereço que envia (ex.: um Gmail)
+- `SMTP_PASSWORD`: no Gmail, uma "app password" (Conta Google → Segurança →
+  verificação em dois passos ligada → Palavras-passe de apps), não a password
+  da conta
+- `ALERT_EMAILS`: os destinatários, separados por vírgula
+- opcional `SMTP_SMARTHOST` (por omissão `smtp.gmail.com:587`)
+
+Depois: Actions → Monitoring → Run workflow.
