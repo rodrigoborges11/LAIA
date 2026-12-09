@@ -128,7 +128,17 @@ def test_final_scores_the_test_once_and_registers_the_model_trained_on_all(
         num_leaves=63,
     )
     pipe.fit(pd.concat([train, val])[INPUT_COLUMNS], pd.concat([train, val])["target"])
-    expected = f1_score(
-        test["target"], pipe.predict(test[INPUT_COLUMNS]), average="macro"
-    )
+    y_pred = pipe.predict(test[INPUT_COLUMNS])
+    expected = f1_score(test["target"], y_pred, average="macro")
     assert metrics["test_macro_f1"] == pytest.approx(expected)
+
+    # Subgroups: top 10 carriers and top 20 origins (+ "other"), same test set
+    carriers = [k for k in metrics if k.startswith("subgroup.carrier.")]
+    origins = [k for k in metrics if k.startswith("subgroup.origin.")]
+    assert 0 < len(carriers) <= 11 and 0 < len(origins) <= 21
+    top = test["OP_UNIQUE_CARRIER"].value_counts().index[0]
+    mask = (test["OP_UNIQUE_CARRIER"] == top).to_numpy()
+    expected_top = f1_score(
+        test["target"][mask], y_pred[mask], labels=CLASSES, average="macro"
+    )
+    assert metrics[f"subgroup.carrier.{top}.macro_f1"] == pytest.approx(expected_top)

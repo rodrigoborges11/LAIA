@@ -19,6 +19,7 @@ from mlflow import MlflowClient
 
 from common.metrics import compute_classification_metrics
 from common.mlflow_utils import log_training_run
+from monitoring.subgroup_metrics import TOP_CARRIERS, TOP_ORIGINS, compute_subgroup_f1
 from pipeline.cv import cross_validate
 from pipeline.data import temporal_split
 from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC, fit_columns
@@ -106,6 +107,26 @@ def api_like(x: pd.DataFrame) -> pd.DataFrame:
     return x.assign(FL_DATE=x["FL_DATE"].dt.strftime("%Y-%m-%d"))
 
 
+def subgroup_metrics(data: pd.DataFrame, y_pred) -> dict[str, float]:
+    """Macro-F1 per carrier (top 10) and origin airport (top 20), rest as "other".
+
+    Same function and names as the monitoring of live traffic
+    (subgroup.carrier.AA.macro_f1), so the two can be compared.
+    """
+    # str, not category: compute_subgroup_f1 puts "other" in the column
+    df = pd.DataFrame(
+        {
+            "true_class": data["target"].astype(str).to_numpy(),
+            "predicted_class": y_pred,
+            "carrier": data["OP_UNIQUE_CARRIER"].astype(str).to_numpy(),
+            "origin": data["ORIGIN"].astype(str).to_numpy(),
+        }
+    )
+    return compute_subgroup_f1(df, "carrier", TOP_CARRIERS) | compute_subgroup_f1(
+        df, "origin", TOP_ORIGINS
+    )
+
+
 def main(argv=None) -> None:
     args = parse_args(argv)
     df = pd.read_parquet(args.data)
@@ -133,18 +154,19 @@ def main(argv=None) -> None:
         metrics, figure = compute_classification_metrics(
             data["target"].astype(str), y_pred
         )
-        return {prefix + k: v for k, v in metrics.items()}, figure
+        return {prefix + k: v for k, v in metrics.items()}, figure, y_pred
 
     if args.final:
         fit(pd.concat([train, val]))  # 2022 + Jan-Jun 2023
         # The only look at the test set. No validation macro_f1: Jan-Jun 2023
         # is inside the registered model's training data.
-        metrics, figure = evaluate(test, "test_")
+        metrics, figure, y_pred = evaluate(test, "test_")
+        metrics |= subgroup_metrics(test, y_pred)
         fit_seconds = fit(df)  # 2022 + 2023: the model that is registered
         sizes = {"n_train": len(df), "n_test": len(test)}
     else:
         fit_seconds = fit(train)
-        metrics, figure = evaluate(val)
+        metrics, figure, _ = evaluate(val)
         sizes = {"n_train": len(train), "n_val": len(val)}
     metrics["fit_seconds"] = fit_seconds
     if args.cv:
