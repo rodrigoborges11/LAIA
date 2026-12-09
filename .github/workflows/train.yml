@@ -56,34 +56,31 @@ jobs:
             -c "dvc remote modify --local vm1 url /home/admin/dvc-store && dvc pull $DATA_PATH"
 
       - name: Train and register (inside training image)
+        id: train
         run: |
-          docker run --rm \
+          set -e
+          set -o pipefail
+          # Capture run_id from training output (tee to see logs, grep to extract run_id)
+          RUN_ID=$(docker run --rm \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:/repo" -w /repo \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
             "$TRAINING_IMAGE" \
             --data "$DATA_PATH" \
-            --cv \
-            --register
+            --register --cv 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Training run_id: $RUN_ID"
 
-      - name: Promote to staging (inside training image)
+      - name: Quality gate (inside training image)
         if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
         run: |
-          cat > /tmp/promote.sh <<'EOF'
-          set -e
-          cd /repo
-          VERSION=$(python -c "import mlflow; c=mlflow.MlflowClient(); print(max(int(v.version) for v in c.search_model_versions(\"name='flight-delay-classifier'\")))")
-          echo "Promoting version $VERSION to staging"
-          python model-promotion/promote_model.py \
-            --to-alias staging --version "$VERSION" --model-name flight-delay-classifier
-          EOF
           docker run --rm \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD:/repo" \
-            -v /tmp/promote.sh:/tmp/promote.sh:ro \
+            -v "$PWD:/repo" -w /repo \
+            -e PYTHONPATH=/repo/src \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
-            --entrypoint /bin/bash \
+            --entrypoint python \
             "$TRAINING_IMAGE" \
-            /tmp/promote.sh
+            -m monitoring.quality_gate "${{ steps.train.outputs.run_id }}" --promote
