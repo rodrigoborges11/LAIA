@@ -147,3 +147,24 @@ def test_indexes_exist(engine):
     # Primary keys create indexes automatically; check explicit indexes
     assert any("request_id" in name for name in index_names)
     assert any("mode" in name for name in index_names)
+
+
+def test_predictions_keep_the_whole_flight(engine):
+    # dvc_ingest.yml rebuilds training rows from it; migrate() adds it to
+    # tables created before the column existed
+    from monitoring.schema import migrate
+
+    create_tables(engine)
+    migrate(engine)
+    migrate(engine)  # twice: safe to run again
+    with engine.connect() as conn:
+        columns = {
+            r[0]
+            for r in conn.execute(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'monitoring' AND table_name = 'predictions'"
+                )
+            )
+        }
+    assert "instance" in columns

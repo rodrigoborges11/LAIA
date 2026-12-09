@@ -85,7 +85,14 @@ atrás não ajuda: o modelo anterior viu os mesmos dados antigos.
 
 Não corre ao mesmo tempo que um Build ou um Promote (`concurrency: model-release`).
 
-Teste (objetivo < 5 min): a preencher depois do primeiro teste real.
+Teste real (9 Dez, objetivo < 5 min):
+
+| Run | De → para | Tempo (do clique à verificação na VM2) |
+|---|---|---|
+| `48333752213` | imagem de produção → `23fb03e` (modelo v4) | 63 s |
+| `48334070262` | sem argumentos → `:previous-production` (a imagem de antes) | 77 s |
+
+Em ambas a API ficou `Pipeline` com o modelo v4 e o `MONITORING_DSN`.
 
 ## Alertas por email
 
