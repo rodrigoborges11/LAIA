@@ -127,7 +127,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Sábado 5**
 
 - [x] Tirar o `DAY_OF_MONTH` numa run comparativa (a importância 11,7 % estava a soar a decorar 2022) · `--experiment feature_ablation --drop DAY_OF_MONTH --cv`. Compara-se na **validação e na CV, nunca no teste** (o teste jul-dez é usado uma única vez, no modelo final). Regra (decisão 7 Dez): se sem ele o `cv_macro_f1_mean` não piora mais de 0,005, **sai**; senão fica. Primeiro no `dev_sample`, confirmar com os dados completos quando o MLflow da VM1 responder
-- [ ] Projetar as **features históricas** `[fb]`: para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
+- [x] Projetar as **features históricas** `[fb]` (PR #33; ficam desligadas, ver decisão de 7 Dez): para cada voo `t` com companhia `c`, origem `o`, destino `e` e hora `h`, acrescentar:
   - `avg_delay_carrier_last_30d` = média de `ARR_DELAY` de voos da companhia `c` com `FL_DATE ∈ [t-30d, t-1d]`
   - `pct_severe_carrier_last_30d` = fração desses voos com `ARR_DELAY ≥ 60`
   - `avg_delay_origin_last_30d` idem por `ORIGIN`
@@ -136,7 +136,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
   - Calculadas numa única passagem com `groupby.rolling` sobre a tabela ordenada por data; janela de 30 dias com fim exclusivo em `t-1d` **garante que não há leakage**
   - **Sem histórico fica NaN** (decisão 7 Dez), igual no treino e na API: primeiros 30 dias de 2022, companhia/aeroporto/rota/origem×hora nunca vistos, e grupos com **menos de 10 voos** na janela. Não se usa média global: o LightGBM trata NaN nativamente e treino e serving ficam iguais
   - Atrás da flag `--hist-features`, **desligada por omissão**; só passa a ligada se melhorar o `cv_macro_f1_mean` **em mais de 0,005**, confirmado nos dados completos (decisões 7 Dez)
-- [ ] Documentar a invariante no código e no relatório: para o voo `t`, a feature só olha para voos com data estritamente anterior
+- [x] Documentar a invariante no código e no relatório (`pipeline/history.py` e secção *Historical Features Without Leakage* do `report/main.tex`): para o voo `t`, a feature só olha para voos com data estritamente anterior
 
 **Domingo 6**
 
@@ -148,7 +148,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 - [ ] Retreinar o modelo final com 2022 + jan-jun 2023 usando a melhor configuração do CV; validar no teste jul-dez 2023 **uma única vez**, e só depois retreinar com 2022+2023 completo para o modelo que vai para o Registry
 - [ ] Registar a run final no MLflow com tags `final=true`, métricas por subgrupo (ver Duarte); as tabelas históricas já vão dentro do modelo
-- [ ] **Métricas com nomes exactos (contrato com o gate do Duarte, decisão 9 revista 6 dez)**: `test_macro_f1`, `test_f1_severe_delay` (avaliadas uma vez no test set jul-dez 2023 antes do retreino final), `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std`. Sem estes nomes exactos o gate rebenta.
+- [x] **Métricas com nomes exactos (PR #37) (contrato com o gate do Duarte, decisão 9 revista 6 dez)**: `test_macro_f1`, `test_f1_severe_delay` (avaliadas uma vez no test set jul-dez 2023 antes do retreino final), `cv_fold_1_macro_f1` … `cv_fold_5_macro_f1`, `cv_macro_f1_mean`, `cv_macro_f1_std`. Sem estes nomes exactos o gate rebenta.
 - [ ] Pedir ao Duarte para promover a `staging`
 
 **Terça 8**
