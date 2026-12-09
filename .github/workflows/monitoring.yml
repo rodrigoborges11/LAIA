@@ -34,11 +34,13 @@ jobs:
 
       - name: Check Prometheus sees the API
         run: |
+          # up{job="laia-api"} is 1 once a scrape of the API succeeded
           for _ in $(seq 20); do
-            health=$(curl -s 'http://localhost:9090/api/v1/targets?state=active' \
-              | grep -o '"job":"laia-api"[^}]*"health":"[a-z]*"' | grep -o '[a-z]*"$' | tr -d '"' || true)
-            echo "laia-api target: ${health:-not yet}"
-            [ "$health" = up ] && exit 0
+            if curl -s --get http://localhost:9090/api/v1/query \
+                --data-urlencode 'query=up{job="laia-api"}' | grep -q '"1"\]'; then
+              echo "Prometheus scrapes the API"
+              exit 0
+            fi
             sleep 3
           done
           docker logs --tail 30 laia-prometheus
