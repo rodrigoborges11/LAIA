@@ -89,3 +89,40 @@ def test_plot_heatmap(tmp_path):
 
     assert output_path.exists()
     assert output_path.stat().st_size > 0
+
+
+def test_main_run_id_mode(tmp_path):
+    """main() with --run-id fetches from MLflow and saves heatmap."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+
+    # Mock MLflow metrics (flat dict with subgroup prefixes)
+    mock_flat_metrics = {
+        "subgroup.carrier.AA.macro_f1": 0.38,
+        "subgroup.carrier.DL.macro_f1": 0.35,
+        "subgroup.origin.JFK.macro_f1": 0.37,
+        "subgroup.origin.LAX.macro_f1": 0.34,
+    }
+
+    import sys
+
+    from monitoring.plot_heatmap import main
+
+    with patch(
+        "monitoring.plot_heatmap.fetch_mlflow_metrics", return_value=mock_flat_metrics
+    ):
+        output_path = tmp_path / "heatmap_runid.png"
+        # Simulate CLI args
+        sys.argv = [
+            "plot_heatmap",
+            "--run-id",
+            "abc123def456",
+            "--output",
+            str(output_path),
+        ]
+        result = main()
+
+    assert result == 0
+    assert output_path.exists()
+    assert output_path.stat().st_size > 0

@@ -55,6 +55,24 @@ def fetch_mlflow_metrics(
     return metrics
 
 
+def _flat_dict_to_metrics(
+    flat: dict[str, float],
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Convert flat dict {subgroup.carrier.AA.macro_f1: v, ...}
+    to carrier/origin dicts."""
+    carrier_metrics = {
+        k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
+        for k, v in flat.items()
+        if k.startswith("subgroup.carrier.")
+    }
+    origin_metrics = {
+        k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
+        for k, v in flat.items()
+        if k.startswith("subgroup.origin.")
+    }
+    return carrier_metrics, origin_metrics
+
+
 def plot_heatmap(
     carrier_metrics: dict[str, float],
     origin_metrics: dict[str, float],
@@ -113,13 +131,14 @@ def main() -> int:
     # If --run-id provided, fetch from MLflow
     if args.run_id:
         try:
-            metrics = fetch_mlflow_metrics(args.run_id, args.tracking_uri)
-            if not metrics:
+            flat_metrics = fetch_mlflow_metrics(args.run_id, args.tracking_uri)
+            if not flat_metrics:
                 print(
                     f"No subgroup metrics found in MLflow run {args.run_id}",
                     file=sys.stderr,
                 )
                 return 1
+            carrier_metrics, origin_metrics = _flat_dict_to_metrics(flat_metrics)
             title_suffix = f", test set (run {args.run_id[:8]})"
         except Exception as e:
             print(f"ERROR fetching from MLflow: {e}", file=sys.stderr)
@@ -138,22 +157,14 @@ def main() -> int:
 
         try:
             df = load_predictions_labels(engine, mode=args.mode, hours=args.hours)
-            carrier_metrics = compute_subgroup_f1(df, "carrier", TOP_CARRIERS)
-            origin_metrics = compute_subgroup_f1(df, "origin", TOP_ORIGINS)
+            flat_metrics = compute_subgroup_f1(df, "carrier", TOP_CARRIERS)
+            flat_metrics |= compute_subgroup_f1(df, "origin", TOP_ORIGINS)
         except Exception as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
 
-        # Convert from flat dict format {subgroup.carrier.AA.macro_f1: 0.38, ...}
-        carrier_metrics = {
-            k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
-            for k, v in carrier_metrics.items()
-        }
-        origin_metrics = {
-            k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
-            for k, v in origin_metrics.items()
-        }
-        title_suffix = ""
+        carrier_metrics, origin_metrics = _flat_dict_to_metrics(flat_metrics)
+        title_suffix = f", last {args.hours}h"
 
     if not carrier_metrics and not origin_metrics:
         print("No subgroup metrics found, nothing to plot")
