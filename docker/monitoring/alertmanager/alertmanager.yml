@@ -1,0 +1,10 @@
+# Email to the four of us (decision 8) comes with the alerts task: it needs
+# an SMTP account. Until then alerts are visible in Grafana and on :9093.
+route:
+  receiver: default
+  group_by: [alertname]
+  group_wait: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: default

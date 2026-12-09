@@ -1,0 +1,60 @@
+# Alerts of decision 8 (thresholds in Plano_Final_MLOps_v1.md, Terça 8).
+# The quality and drift series come from the textfile collector, written each
+# hour by rolling_f1.yml; a file that stopped being updated keeps its last
+# values, so the quality alerts only count while it is fresh (< 2 h old).
+groups:
+  - name: model
+    rules:
+      # Offline F1 of the model in production minus the live one: how much
+      # worse it does on 2024 flights than on the test set
+      - record: laia:macro_f1_drop_24h
+        expr: laia_model_baseline_macro_f1 - on(instance, job) rolling_macro_f1_24h
+
+      - alert: PerformanceDegradation
+        expr: |
+          rolling_macro_f1_24h < 0.32
+          and on() (time() - node_textfile_mtime_seconds{file=~".*laia_rolling_f1.prom"}) < 7200
+        for: 2h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Live macro-F1 (24 h) is {{ $value | printf \"%.3f\" }}, below 0.32 for 2 h"
+
+      # Enunciado 3C: degradation of a subgroup even when the overall F1 holds.
+      # Only with enough volume, or a carrier with 3 flights would page us
+      - alert: SubgroupDegradation
+        expr: |
+          laia_subgroup_macro_f1{window="24h"} < 0.25
+          and on(group, value, window) laia_subgroup_flights > 50
+          and on() (time() - node_textfile_mtime_seconds{file=~".*laia_rolling_f1.prom"}) < 7200
+        labels:
+          severity: warning
+        annotations:
+          summary: "Macro-F1 of {{ $labels.group }} {{ $labels.value }} is {{ $value | printf \"%.3f\" }} (< 0.25, > 50 flights in 24 h)"
+
+      - alert: InputDrift
+        expr: |
+          laia_drift_psi{feature!="label"} > 0.25
+          and on() (time() - laia_drift_last_run_timestamp_seconds) < 7200
+        labels:
+          severity: warning
+        annotations:
+          summary: "Input drift on {{ $labels.feature }}: PSI {{ $value | printf \"%.2f\" }} (> 0.25) against the training data"
+
+      - alert: LabelShift
+        expr: |
+          laia_drift_psi{feature="label"} > 0.25
+          and on() (time() - laia_drift_last_run_timestamp_seconds) < 7200
+        labels:
+          severity: warning
+        annotations:
+          summary: "The share of delays in the live labels moved away from training: PSI {{ $value | printf \"%.2f\" }}"
+
+      # The hourly jobs stopped (runner down, MONITORING_DSN wrong...): the
+      # quality alerts above would go quiet without anyone noticing
+      - alert: MonitoringStale
+        expr: time() - laia_drift_last_run_timestamp_seconds > 3 * 3600
+        labels:
+          severity: warning
+        annotations:
+          summary: "Drift and rolling F1 not updated for more than 3 h"

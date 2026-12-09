@@ -1,0 +1,66 @@
+# Monitoring on VM2, next to the API (decision: Prometheus + Grafana on VM2).
+# Deployed by .github/workflows/monitoring.yml:
+#   docker compose -f docker/monitoring/compose.yml up -d
+#
+# Only Grafana is reachable from outside (port 3000, with login). Prometheus,
+# Alertmanager and node-exporter listen on localhost: ssh -L 9090:localhost:9090
+name: laia-monitoring
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: laia-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    # The API runs outside this compose (deploy.yml), on the host's 8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  # Reads the .prom files that monitoring/compute_rolling_f1.py writes
+  # (rolling macro-F1, overall and per subgroup) from TEXTFILE_DIR
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    container_name: laia-node-exporter
+    restart: unless-stopped
+    command:
+      - --collector.textfile.directory=/textfile
+    volumes:
+      - ${TEXTFILE_DIR:-/home/admin/laia-textfile}:/textfile:ro
+    ports:
+      - "127.0.0.1:9100:9100"
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    container_name: laia-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    container_name: laia-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+
+volumes:
+  prometheus_data:
+  grafana_data:
