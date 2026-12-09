@@ -31,7 +31,6 @@ dev = [
     "ruff>=0.7.0",
     "pre-commit>=4.0.0",
     "matplotlib>=3.11.2",
-    "seaborn>=0.13.2",
 ]
 
 [tool.ruff]

@@ -25,7 +25,7 @@ from sqlalchemy import create_engine
 from monitoring.subgroup_metrics import (
     TOP_CARRIERS,
     TOP_ORIGINS,
-    compute_all_metrics,
+    compute_subgroup_f1,
     load_predictions_labels,
 )
 
@@ -60,6 +60,7 @@ def plot_heatmap(
     origin_metrics: dict[str, float],
     output_path: Path,
     hours: int,
+    title_suffix: str = "",
 ) -> None:
     """Plot two heatmaps side by side using matplotlib only (no seaborn)."""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6))
@@ -76,9 +77,7 @@ def plot_heatmap(
         for i, v in enumerate(carrier_metrics.values()):
             ax1.text(i, 0, f"{v:.3f}", ha="center", va="center", fontsize=8)
         fig.colorbar(im1, ax=ax1, label="Macro-F1")
-        ax1.set_title(
-            f"Macro-F1 by Carrier (top {TOP_CARRIERS} + other, last {hours}h)"
-        )
+        ax1.set_title(f"Macro-F1 by Carrier (top {TOP_CARRIERS} + other{title_suffix})")
 
     # Origin heatmap
     if origin_metrics:
@@ -92,7 +91,7 @@ def plot_heatmap(
         for i, v in enumerate(origin_metrics.values()):
             ax2.text(i, 0, f"{v:.3f}", ha="center", va="center", fontsize=7)
         fig.colorbar(im2, ax=ax2, label="Macro-F1")
-        ax2.set_title(f"Macro-F1 by Origin (top {TOP_ORIGINS} + other, last {hours}h)")
+        ax2.set_title(f"Macro-F1 by Origin (top {TOP_ORIGINS} + other{title_suffix})")
 
     plt.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +120,7 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 1
+            title_suffix = f", test set (run {args.run_id[:8]})"
         except Exception as e:
             print(f"ERROR fetching from MLflow: {e}", file=sys.stderr)
             return 1
@@ -137,29 +137,31 @@ def main() -> int:
         engine = create_engine(dsn, future=True)
 
         try:
-            load_predictions_labels(engine, mode=args.mode, hours=args.hours)
-            metrics = compute_all_metrics(mode=args.mode, hours=args.hours)
+            df = load_predictions_labels(engine, mode=args.mode, hours=args.hours)
+            carrier_metrics = compute_subgroup_f1(df, "carrier", TOP_CARRIERS)
+            origin_metrics = compute_subgroup_f1(df, "origin", TOP_ORIGINS)
         except Exception as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 1
 
-    # Extract carrier/origin metrics from the flat dict
-    carrier_metrics = {
-        k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
-        for k, v in metrics.items()
-        if k.startswith("subgroup.carrier.")
-    }
-    origin_metrics = {
-        k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
-        for k, v in metrics.items()
-        if k.startswith("subgroup.origin.")
-    }
+        # Convert from flat dict format {subgroup.carrier.AA.macro_f1: 0.38, ...}
+        carrier_metrics = {
+            k.replace("subgroup.carrier.", "").replace(".macro_f1", ""): v
+            for k, v in carrier_metrics.items()
+        }
+        origin_metrics = {
+            k.replace("subgroup.origin.", "").replace(".macro_f1", ""): v
+            for k, v in origin_metrics.items()
+        }
+        title_suffix = ""
 
     if not carrier_metrics and not origin_metrics:
         print("No subgroup metrics found, nothing to plot")
         return 0
 
-    plot_heatmap(carrier_metrics, origin_metrics, Path(args.output), args.hours)
+    plot_heatmap(
+        carrier_metrics, origin_metrics, Path(args.output), args.hours, title_suffix
+    )
     return 0
 
 
