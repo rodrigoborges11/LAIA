@@ -42,6 +42,35 @@ Secret `MONITORING_DSN` = `postgresql+psycopg://monitoring_writer:<password>@10.
 (o `+psycopg` é obrigatório: a imagem só tem o psycopg 3). Com ele, o próximo
 `deploy.yml` passa o DSN à API e o `rolling_f1.yml` começa a escrever o F1.
 
+### Testes manuais com Postgres
+
+Os testes de `tests/monitoring/test_schema.py` precisam de um Postgres e, no
+CI, ficam nos saltados (o runner do GitHub não chega às VMs). Antes de mexer
+no `schema.py`, correr num Postgres local igual ao da VM1 (nunca contra a VM1:
+os testes criam e mexem nas tabelas):
+
+```bash
+docker compose -f docker/mlflow/docker-compose.yml up -d postgres
+MONITORING_DSN=postgresql+psycopg://mlflow_user:mlflow_secret_pass@localhost:5432/mlflow \
+  uv run pytest tests/monitoring/test_schema.py -v
+docker compose -f docker/mlflow/docker-compose.yml down -v
+```
+
+Depois de uma alteração ao schema, confirmar também na VM1, a partir da VM2,
+que a API consegue gravar (foi assim com a coluna `instance`, 9 Dez):
+
+```bash
+ssh admin@10.17.0.240 'docker exec laia-serving python -c "
+import os, sqlalchemy as sa
+e = sa.create_engine(os.environ[\"MONITORING_DSN\"])
+with e.connect() as c:
+    print(c.execute(sa.text(\"SELECT count(*) FROM monitoring.predictions\")).scalar())"'
+```
+
+Estado a 9 Dez: 7 passam; o `test_predictions_columns` falha porque espera
+`request_id` do tipo `uuid` e o schema usa `String(64)` (texto), que é o que
+a API grava. Fica para o Duarte alinhar o teste com o schema.
+
 ## Monitorização na VM2
 
 Corre sozinha no merge (`monitoring.yml`). Grafana em `http://10.17.0.240:3000`
