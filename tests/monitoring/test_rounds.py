@@ -114,3 +114,10 @@ def test_continuous_training_retrains_on_all_the_data():
     # would never learn the new months
     step = CONTINUOUS_TRAIN["jobs"]["retrain"]["steps"][0]["run"]
     assert '"final": "true"' in step
+
+
+def test_a_merge_of_new_data_trains_on_all_the_data():
+    # dvc_ingest.yml's PR reaches a model through a push to main; that run
+    # must be final too, or it fits on 2022 and logs no test_* metrics
+    train = (ROOT / ".github/workflows/train.yml").read_text()
+    assert "(inputs.final || github.event_name == 'push') && '--final'" in train

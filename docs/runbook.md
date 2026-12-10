@@ -165,6 +165,15 @@ os resolve.
   drift que dura não retreinar sempre com os mesmos dados.
 - Os dados novos chegam ao treino pelo `dvc_ingest.yml` (abaixo); sem eles
   o retreino usa os mesmos dados e o Promote deixa a produção como está.
+- Um merge que lança o Train (`src/pipeline/**` ou um `.dvc`) faz sempre
+  uma run `final`, tal como o treino contínuo: sem `--final` o modelo
+  registado só via 2022 e o gate não tinha `test_macro_f1` para comparar com
+  a produção (review do Alex no #46).
+- Limitação: o teste é tudo o que vem depois de jul 2023, por isso cresce
+  com os meses que o ingest acrescenta. O `test_macro_f1` do candidato e o da
+  produção passam a ser medidos em períodos diferentes, e um mês novo mais
+  difícil pode travar o retreino que o drift pediu. A correção seria o gate
+  avaliar a produção no mesmo teste do candidato; fica como trabalho futuro.
 - Testar: Actions → **Continuous training** → Run workflow com
   `simulate_alert` (e `ignore_cooldown` se houve um Train nas últimas 24 h).
   O resumo da run diz se retreinou e porquê.
