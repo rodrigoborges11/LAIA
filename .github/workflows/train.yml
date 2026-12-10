@@ -18,7 +18,7 @@ on:
         type: boolean
         default: true
       final:
-        description: "Run final (--final): CV, teste jul-dez uma vez, regista o modelo treinado com 2022+2023"
+        description: "Run final (--final): CV, teste a partir de jul 2023, regista o modelo treinado com todos os dados (num merge é sempre final)"
         type: boolean
         default: false
 
@@ -61,6 +61,12 @@ jobs:
             "$TRAINING_IMAGE" \
             -c "dvc remote modify --local vm1 url /home/admin/dvc-store && dvc pull $DATA_PATH"
 
+      # A merge (push) always makes a final run: it is the only mode that
+      # registers the model fitted on all the data and logs test_* metrics,
+      # which the quality gate and the Promote compare with production's. A
+      # run without --final fits on 2022 only and logs validation metrics, so
+      # a merge of new data (dvc_ingest.yml) would never reach production.
+      # Runs without --final are for experiments by hand.
       - name: Train and register (inside training image)
         id: train
         run: |
@@ -77,7 +83,7 @@ jobs:
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
             "$TRAINING_IMAGE" \
             --data "$DATA_PATH" \
-            --register --cv ${{ inputs.final && '--final' || '' }} 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
+            --register --cv ${{ (inputs.final || github.event_name == 'push') && '--final' || '' }} 2>&1 | tee /dev/stderr | grep -oE 'run [a-f0-9]{32}' | cut -d' ' -f2)
           echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "Training run_id: $RUN_ID"
 

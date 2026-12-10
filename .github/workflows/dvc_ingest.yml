@@ -1,0 +1,211 @@
+name: DVC ingest
+
+# Live traffic back into the training data (enunciado 6A, bonus), and the
+# 90-day retention of the monitoring tables (decision 11). Daily on VM1:
+#
+# 1. monitoring.ingest ingest: the live flights that already have their true
+#    delay are appended to data/processed/flights.parquet (skipping flights
+#    it already has). Fewer than `min_rows` new flights: nothing changes.
+# 2. monitoring.ingest retention: rows older than 90 days are exported to
+#    data/monitoring/<table>_YYYY-MM.parquet.
+# 3. dvc add + dvc push to the store on VM1; only after the push, the exported
+#    rows are deleted from Postgres (they are safe in DVC by then).
+# 4. A branch data-ingest/<date> with the new .dvc files, and a PR to main.
+#    Merging it starts train.yml (it changes a *.dvc file), so a human
+#    decides when the new data reaches a model.
+#
+# Notes:
+# - GITHUB_TOKEN cannot open PRs in this repo (Settings -> Actions ->
+#   "Allow GitHub Actions to create and approve pull requests" is off); the
+#   run summary then has the link to open it by hand.
+# - Pushes made with GITHUB_TOKEN do not start other workflows, so CI does
+#   not run on that branch by itself: close and reopen the PR to start it.
+# - In the project month no row is 90 days old, so step 2 exports nothing;
+#   it is tested in tests/monitoring/test_ingest.py.
+on:
+  schedule:
+    - cron: "40 4 * * *"   # quiet hour, after the night's labels
+  workflow_dispatch:
+    inputs:
+      min_rows:
+        description: "Mínimo de voos novos para mexer nos dados"
+        default: "1000"
+        required: false
+      dry_run:
+        description: "Só contar (não altera dados, DVC, Postgres nem git)"
+        type: boolean
+        default: false
+
+# Same group as Train/Build/Promote: reading and rewriting the 13M-row
+# parquet takes ~3.5 GB, which VM1 cannot spare during a training run
+concurrency:
+  group: model-release
+  cancel-in-progress: false
+
+env:
+  TRAINING_IMAGE: ghcr.io/${{ github.repository_owner }}/laia-training:latest
+  DATA_PATH: data/processed/flights.parquet
+  RETENTION_DIR: data/monitoring
+  PG_CONTAINER: mlflow-postgres
+
+jobs:
+  ingest:
+    runs-on: [self-hosted, vm1]
+    permissions:
+      contents: write
+      pull-requests: write
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip without MONITORING_DSN
+        id: dsn
+        env:
+          MONITORING_DSN: ${{ secrets.MONITORING_DSN }}
+        run: |
+          if [ -z "$MONITORING_DSN" ]; then
+            echo "MONITORING_DSN not set: nothing to ingest" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to GHCR
+        if: steps.dsn.outputs.ok == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same user setup as train.yml: the runner's uid, with a HOME and a USER
+      # name (DVC calls getpass.getuser())
+      - name: Pull data with DVC
+        if: steps.dsn.outputs.ok == 'true'
+        run: |
+          docker pull -q "$TRAINING_IMAGE"
+          targets="$DATA_PATH"
+          [ -f "$RETENTION_DIR.dvc" ] && targets="$targets $RETENTION_DIR"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
+            -v "$PWD:/repo" -w /repo \
+            -v /home/admin/dvc-store:/home/admin/dvc-store \
+            --entrypoint /bin/bash "$TRAINING_IMAGE" \
+            -c "dvc remote modify --local vm1 url /home/admin/dvc-store && dvc pull $targets"
+
+      - name: Append labelled live flights, export old rows
+        if: steps.dsn.outputs.ok == 'true'
+        id: ingest
+        env:
+          MONITORING_DSN: ${{ secrets.MONITORING_DSN }}
+          MIN_ROWS: ${{ inputs.min_rows || '1000' }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          run() {
+            docker run --rm \
+              --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
+              -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
+              --network host -e MONITORING_DSN \
+              --entrypoint python "$TRAINING_IMAGE" -m monitoring.ingest "$@"
+          }
+          if [ "$DRY_RUN" = "true" ]; then
+            # A copy in the checkout (the only folder the container sees), so
+            # the real file is not touched; retention is not run at all
+            cp "$DATA_PATH" dry_run.parquet
+            run ingest --data dry_run.parquet --min-rows "$MIN_ROWS" | tee ingest.log
+            rm -f dry_run.parquet
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "exported=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run ingest --data "$DATA_PATH" --min-rows "$MIN_ROWS" | tee ingest.log
+          run retention --out-dir "$RETENTION_DIR" | tee -a ingest.log
+          grep -E '^(added|changed|rows|last_date|cutoff|exported_predictions|exported_labels)=' ingest.log >> "$GITHUB_OUTPUT"
+          exported=$(( $(sed -n 's/^exported_predictions=//p' ingest.log) + $(sed -n 's/^exported_labels=//p' ingest.log) ))
+          echo "exported=$exported" >> "$GITHUB_OUTPUT"
+
+      - name: dvc add + push
+        if: steps.ingest.outputs.changed == 'true' || steps.ingest.outputs.exported != '0' && steps.ingest.outputs.exported != ''
+        env:
+          CHANGED: ${{ steps.ingest.outputs.changed }}
+          EXPORTED: ${{ steps.ingest.outputs.exported }}
+        run: |
+          set -euo pipefail
+          targets=""
+          [ "$CHANGED" = "true" ] && targets="$DATA_PATH"
+          [ "$EXPORTED" != "0" ] && targets="$targets $RETENTION_DIR"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
+            -v "$PWD:/repo" -w /repo \
+            -v /home/admin/dvc-store:/home/admin/dvc-store \
+            --entrypoint /bin/bash "$TRAINING_IMAGE" \
+            -c "dvc add $targets && dvc push $targets"
+
+      # Only after the push: the rows are in DVC before they leave Postgres.
+      # monitoring_writer cannot DELETE, so this uses the database owner,
+      # read from the Postgres container as setup_monitoring_db.sh does.
+      - name: Delete exported rows from Postgres
+        if: steps.ingest.outputs.exported != '0' && steps.ingest.outputs.exported != ''
+        env:
+          CUTOFF: ${{ steps.ingest.outputs.cutoff }}
+        run: |
+          set -euo pipefail
+          pg_user=$(docker exec "$PG_CONTAINER" printenv POSTGRES_USER)
+          pg_db=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB)
+          docker exec -i "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -v cutoff="$CUTOFF" \
+            -U "$pg_user" -d "$pg_db" <<'SQL'
+          BEGIN;
+          DELETE FROM monitoring.labels WHERE created_at < :'cutoff';
+          DELETE FROM monitoring.predictions WHERE created_at < :'cutoff';
+          COMMIT;
+          SQL
+
+      - name: Branch and PR with the new .dvc files
+        if: steps.ingest.outputs.changed == 'true' || steps.ingest.outputs.exported != '0' && steps.ingest.outputs.exported != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ADDED: ${{ steps.ingest.outputs.added }}
+          ROWS: ${{ steps.ingest.outputs.rows }}
+          LAST_DATE: ${{ steps.ingest.outputs.last_date }}
+          EXPORTED: ${{ steps.ingest.outputs.exported }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          branch="data-ingest/$(date -u +%Y%m%d-%H%M)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          for f in "$DATA_PATH.dvc" "$RETENTION_DIR.dvc" data/.gitignore data/processed/.gitignore; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          title="data: ${ADDED:-0} live flights to the training data (up to ${LAST_DATE:-n/a})"
+          body="Opened by dvc_ingest.yml (run ${GITHUB_SERVER_URL}/${REPO}/actions/runs/${GITHUB_RUN_ID}).
+
+          - New labelled live flights appended: ${ADDED:-0} (data now ${ROWS:-unchanged} rows, last day ${LAST_DATE:-n/a})
+          - Monitoring rows older than 90 days exported to \`$RETENTION_DIR\` and deleted from Postgres: ${EXPORTED:-0}
+
+          The data is already in the DVC store on VM1 (\`dvc pull\`). Merging this starts train.yml.
+          CI does not start on a branch pushed by Actions: close and reopen this PR to run it."
+          git commit -q -m "$title"
+          git push -q origin "$branch"
+          payload=$(jq -n --arg t "$title" --arg b "$body" --arg h "$branch" \
+            '{title: $t, body: $b, head: $h, base: "main"}')
+          if url=$(curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/$REPO/pulls" -d "$payload" | jq -r .html_url); then
+            echo "PR: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            link="${GITHUB_SERVER_URL}/${REPO}/compare/main...${branch}?expand=1"
+            echo "Actions cannot open PRs here; open it by hand: $link" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Summary
+        if: always() && steps.dsn.outputs.ok == 'true'
+        run: |
+          {
+            echo "### DVC ingest"
+            echo '```'
+            cat ingest.log 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

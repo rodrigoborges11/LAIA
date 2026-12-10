@@ -1,0 +1,136 @@
+name: Continuous training
+
+# Retrains when the monitoring says the model is going stale (enunciado 3C,
+# bonus). Every 6 h it asks Prometheus on VM2 for the alerts that mean "the
+# data or the model changed":
+#   InputDrift              PSI of a feature > 0.25
+#   LabelShift              PSI of the true labels > 0.25
+#   PerformanceDegradation  live macro-F1 (24 h) < 0.32 for 2 h
+#   SubgroupDegradation     a carrier/airport with macro-F1 < 0.25
+# If one is firing, it starts train.yml with `final`: the model is fitted on
+# all the data (with the months dvc_ingest.yml appended) and scored on the
+# most recent part (July 2023 onwards, so the new months too); a run without
+# `final` would register a model fitted on 2022 only. Then the usual chain: quality
+# gate -> @staging -> build -> contract tests on staging -> promote only if
+# the new model beats production by 0.005 (otherwise production stays and
+# the run says why; a human can still promote with `force`).
+# API alerts (ApiDown, ApiErrors, LatencyRegression) are left out: a new
+# model does not fix them, a rollback or a fix to the API does.
+#
+# At most one retrain per 24 h (cooldown), so a drift that lasts does not
+# retrain every 6 h with the same data. New live data reaches the training
+# set through dvc_ingest.yml.
+#
+# Test it by hand: Run workflow with `simulate_alert` (does not need a real
+# alert; the cooldown still applies unless `ignore_cooldown`).
+on:
+  schedule:
+    - cron: "20 */6 * * *"   # after rolling_f1.yml (:05) has updated the metrics
+  workflow_dispatch:
+    inputs:
+      simulate_alert:
+        description: "Simular um alerta (teste do fluxo)"
+        type: boolean
+        default: false
+      ignore_cooldown:
+        description: "Ignorar o limite de um retreino por 24 h"
+        type: boolean
+        default: false
+
+concurrency:
+  group: continuous-train
+  cancel-in-progress: false
+
+env:
+  RETRAIN_ALERTS: "InputDrift|LabelShift|PerformanceDegradation|SubgroupDegradation"
+  COOLDOWN_HOURS: 24
+
+jobs:
+  check:
+    runs-on: [self-hosted, vm2]
+    permissions:
+      actions: read
+    outputs:
+      retrain: ${{ steps.decide.outputs.retrain }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - name: Firing alerts in Prometheus
+        id: alerts
+        env:
+          simulate: ${{ inputs.simulate_alert }}
+          actor: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          firing=$(curl -sf --max-time 10 http://localhost:9090/api/v1/alerts \
+            | jq -r --arg re "^($RETRAIN_ALERTS)$" \
+              '[.data.alerts[] | select(.state == "firing" and (.labels.alertname | test($re)))
+                | .labels.alertname + (if .labels.feature then "{" + .labels.feature + "}" else "" end)
+                + (if .labels.value then "{" + .labels.value + "}" else "" end)]
+               | unique | join(", ")')
+          if [ "$simulate" = "true" ]; then
+            firing="${firing:+$firing, }SimulatedAlert (workflow_dispatch by $actor)"
+          fi
+          echo "firing=$firing" >> "$GITHUB_OUTPUT"
+          echo "Firing: ${firing:-none}"
+
+      - name: Last Train run (cooldown)
+        id: cooldown
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          since=$(date -u -d "-${COOLDOWN_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(curl -sf --max-time 10 \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/train.yml/runs?created=>=$since&per_page=1" \
+            | jq -r '.workflow_runs[0] | if . then "\(.created_at) (\(.event), \(.conclusion // .status))" else "" end')
+          echo "recent=$recent" >> "$GITHUB_OUTPUT"
+          echo "Train runs since $since: ${recent:-none}"
+
+      # Values go through env, never ${{ }} inside the script (injection)
+      - name: Decide
+        id: decide
+        env:
+          firing: ${{ steps.alerts.outputs.firing }}
+          recent: ${{ steps.cooldown.outputs.recent }}
+          ignore_cooldown: ${{ inputs.ignore_cooldown }}
+        run: |
+          if [ -z "$firing" ]; then
+            retrain=false; reason="no retrain alert firing"
+          elif [ -n "$recent" ] && [ "$ignore_cooldown" != "true" ]; then
+            retrain=false; reason="alerts firing ($firing) but Train already ran at $recent (cooldown ${COOLDOWN_HOURS} h)"
+          else
+            retrain=true; reason="$firing"
+          fi
+          echo "retrain=$retrain" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Continuous training"
+            echo "- Retrain: **$retrain**"
+            echo "- Reason: $reason"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  retrain:
+    needs: check
+    if: needs.check.outputs.retrain == 'true'
+    runs-on: [self-hosted, vm2]
+    permissions:
+      actions: write
+    steps:
+      # workflow_dispatch is one of the events GITHUB_TOKEN may start
+      - name: Start Train
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          reason: ${{ needs.check.outputs.reason }}
+        run: |
+          set -euo pipefail
+          curl -sf --max-time 10 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/train.yml/dispatches" \
+            -d '{"ref": "main", "inputs": {"promote_to_staging": "true", "final": "true"}}'
+          {
+            echo "### Train started"
+            echo "Because: $reason"
+            echo ""
+            echo "Follow it in Actions → Train; then Build → Promote run on their own."
+          } >> "$GITHUB_STEP_SUMMARY"

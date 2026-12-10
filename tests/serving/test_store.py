@@ -86,8 +86,9 @@ def rows(engine, table):
         return [dict(r._mapping) for r in result]
 
 
-def counter(name, table):
-    return REGISTRY.get_sample_value(f"{name}_total", {"table": table}) or 0.0
+def counter(name, table, mode):
+    labels = {"table": table, "mode": mode}
+    return REGISTRY.get_sample_value(f"{name}_total", labels) or 0.0
 
 
 # --- rows built from the requests ---
@@ -95,7 +96,7 @@ def counter(name, table):
 
 @pytest.mark.parametrize(
     ("crs_dep_time", "hour"),
-    [(856, 8), (5, 0), (2359, 23), (2400, 0), (None, None), (2500, None), (-1, None)],
+    [(856, 8), (5, 0), (2359, 23), (2400, 24), (None, None), (2500, None), (-1, None)],
 )
 def test_dep_hour_is_the_hour_not_hhmm(crs_dep_time, hour):
     assert store.dep_hour(crs_dep_time) == hour
@@ -227,14 +228,22 @@ def test_orphan_labels_are_kept(engine, monitoring_store):
 
 
 def test_rows_written_are_counted(monitoring_store):
-    before = counter("laia_monitoring_rows_written", "predictions")
+    live = counter("laia_monitoring_rows_written", "predictions", "live")
+    sandbox = counter("laia_monitoring_rows_written", "predictions", "sandbox")
 
     monitoring_store.save_predictions(
         "req-1", "live", [FlightRecord(**FLIGHT)] * 3, ["on_time"] * 3, None
     )
+    monitoring_store.save_predictions(
+        "req-2", "sandbox", [FlightRecord(**FLIGHT)], ["on_time"], None
+    )
     monitoring_store.flush()
 
-    assert counter("laia_monitoring_rows_written", "predictions") == before + 3
+    # Split by mode, as laia_flights_classified_total
+    assert counter("laia_monitoring_rows_written", "predictions", "live") == live + 3
+    assert (
+        counter("laia_monitoring_rows_written", "predictions", "sandbox") == sandbox + 1
+    )
 
 
 def test_a_failed_write_is_counted_not_raised(tmp_path):
@@ -242,13 +251,13 @@ def test_a_failed_write_is_counted_not_raised(tmp_path):
     broken = store.MonitoringStore(
         sa.create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
     )
-    before = counter("laia_monitoring_store_errors", "labels")
+    before = counter("laia_monitoring_store_errors", "labels", "live")
 
     broken.save_labels(LABELS_PAYLOAD)
     broken.flush()
     broken.close()
 
-    assert counter("laia_monitoring_store_errors", "labels") == before + 1
+    assert counter("laia_monitoring_store_errors", "labels", "live") == before + 1
 
 
 def test_database_down_logs_one_line_not_a_traceback(tmp_path, caplog):
@@ -264,20 +273,37 @@ def test_database_down_logs_one_line_not_a_traceback(tmp_path, caplog):
 
     [record] = caplog.records
     assert "database unavailable" in record.getMessage()
+    assert "request_id=req-1" in record.getMessage()  # to trace the lost batch
     assert record.exc_info is None
+
+
+def test_a_failed_write_logs_its_request_id(tmp_path, caplog):
+    broken = store.MonitoringStore(
+        sa.create_engine(f"sqlite:///{tmp_path / 'empty.db'}")
+    )
+
+    with caplog.at_level(logging.WARNING, logger="serving.store"):
+        broken.save_predictions(
+            "req-lost", "live", [FlightRecord(**FLIGHT)], ["on_time"], None
+        )
+        broken.flush()
+    broken.close()
+
+    assert "request_id=req-lost" in caplog.text
 
 
 def test_batches_are_dropped_when_the_queue_is_full(engine):
     slow = store.MonitoringStore(engine, max_pending=1)
     release = threading.Event()
-    before = counter("laia_monitoring_store_dropped", "labels")
+    before = counter("laia_monitoring_store_dropped", "labels", "live")
 
-    slow._submit(store.LABELS, lambda: release.wait(5) and [])  # holds the only slot
+    # Holds the only slot
+    slow._submit(store.LABELS, "r", "live", lambda: release.wait(5) and [])
     slow.save_labels(LABELS_PAYLOAD)
     release.set()
     slow.close()
 
-    assert counter("laia_monitoring_store_dropped", "labels") == before + 1
+    assert counter("laia_monitoring_store_dropped", "labels", "live") == before + 1
     assert rows(engine, "labels") == []
 
 
