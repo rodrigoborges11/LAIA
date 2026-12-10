@@ -80,9 +80,8 @@ sleep 2; last
 O pedido vai como `sandbox`, por isso não entra no F1 nem no drift (só leem
 `live`).
 
-Estado a 9 Dez: 7 passam; o `test_predictions_columns` falha porque espera
-`request_id` do tipo `uuid` e o schema usa `String(64)` (texto), que é o que
-a API grava. O #40 do Duarte alinha o teste com o schema.
+Esperado: os 8 passam (desde o #40, o `test_predictions_columns` espera
+`request_id` como texto, `String(64)`, que é o que a API grava).
 
 ## Monitorização na VM2
 
@@ -149,3 +148,83 @@ por email, três secrets do repo; o próximo `monitoring.yml` lê-os:
 - opcional `SMTP_SMARTHOST` (por omissão `smtp.gmail.com:587`)
 
 Depois: Actions → Monitoring → Run workflow.
+
+## Treino contínuo (`continuous_train.yml`)
+
+De 6 em 6 h, na VM2, pergunta ao Prometheus se está a disparar algum dos
+alertas que pedem um modelo novo: `InputDrift`, `LabelShift`,
+`PerformanceDegradation` ou `SubgroupDegradation`. Se sim, lança o
+**Train com `final`** (modelo treinado com todos os dados, avaliado no
+período mais recente, de jul 2023 em diante) e o resto da cadeia corre
+sozinho: gate → `@staging` → Build → contract tests → Promote, que só promove
+se o novo modelo for melhor 0,005 do que o de produção. Os alertas da API
+(`ApiDown`, `ApiErrors`, `LatencyRegression`) não contam: um modelo novo não
+os resolve.
+
+- No máximo um retreino por 24 h (conta qualquer run do Train), para um
+  drift que dura não retreinar sempre com os mesmos dados.
+- Os dados novos chegam ao treino pelo `dvc_ingest.yml` (abaixo); sem eles
+  o retreino usa os mesmos dados e o Promote deixa a produção como está.
+- Um merge que lança o Train (`src/pipeline/**` ou um `.dvc`) faz sempre
+  uma run `final`, tal como o treino contínuo: sem `--final` o modelo
+  registado só via 2022 e o gate não tinha `test_macro_f1` para comparar com
+  a produção (review do Alex no #46).
+- Limitação: o teste é tudo o que vem depois de jul 2023, por isso cresce
+  com os meses que o ingest acrescenta. O `test_macro_f1` do candidato e o da
+  produção passam a ser medidos em períodos diferentes, e um mês novo mais
+  difícil pode travar o retreino que o drift pediu. A correção seria o gate
+  avaliar a produção no mesmo teste do candidato; fica como trabalho futuro.
+- Testar: Actions → **Continuous training** → Run workflow com
+  `simulate_alert` (e `ignore_cooldown` se houve um Train nas últimas 24 h).
+  O resumo da run diz se retreinou e porquê.
+- `tests/monitoring/test_rounds.py` garante que os alertas vigiados existem
+  nas regras do Prometheus e que um mês novo com outra distribuição passa o
+  limiar do `InputDrift`/`LabelShift` (rounds de 2024+).
+
+## Dados live para o treino e retenção (`dvc_ingest.yml`)
+
+Todos os dias às 04:40 UTC, na VM1:
+
+1. Os voos live com o atraso real (previsão + label, pela coluna `instance`)
+   entram no `data/processed/flights.parquet`, sem repetir voos que já lá
+   estão. Com menos de 1000 novos não muda nada.
+2. Retenção (decisão 11): as linhas com mais de 90 dias de
+   `monitoring.predictions` e `monitoring.labels` vão para
+   `data/monitoring/<tabela>_YYYY-MM.parquet`.
+3. `dvc add` + `dvc push` para o store da VM1; só depois disso as linhas
+   exportadas são apagadas do Postgres (com o dono da base, lido do contentor
+   `mlflow-postgres`, porque o `monitoring_writer` não pode apagar).
+4. Branch `data-ingest/<data>` com os `.dvc` novos e um PR para a `main`.
+   O merge lança o Train; é aí que uma pessoa decide se os dados novos
+   entram num modelo.
+
+Limites conhecidos:
+
+- O GitHub não deixa o `GITHUB_TOKEN` abrir PRs neste repo (Settings →
+  Actions → General → "Allow GitHub Actions to create and approve pull
+  requests" está desligado). O resumo da run traz o link para o abrir à mão.
+- O CI não arranca sozinho num branch enviado pelo Actions: fechar e reabrir
+  o PR para o correr.
+- Ocupa ~3,5 GB de RAM a reescrever o parquet; corre no grupo
+  `model-release`, nunca ao mesmo tempo que um treino.
+- Para ver o que faria sem mexer em nada: Run workflow com `dry_run`.
+
+## MLflow: reiniciar e recriar a experiência
+
+Reiniciar o servidor com a configuração do repo (proxy de artefactos, sem
+`--default-artifact-root` local). Na VM1 o MLflow corre de
+`~/mlflow-server/docker-compose.yml` (ver acima), não do compose do repo.
+Antes da run final, para libertar RAM:
+
+```bash
+docker restart mlflow-server
+```
+
+Recriar a experiência com `artifact_location` atribuído pelo servidor
+(só se o `artifact_location` apontar para um caminho local antigo):
+
+```bash
+# renomear a antiga (guarda o histórico) ou apagá-la
+uv run python scripts/reset_mlflow_experiment.py --name flight-delay-severity --rename --recreate
+uv run python scripts/reset_mlflow_experiment.py --name flight-delay-severity --delete --recreate
+```
