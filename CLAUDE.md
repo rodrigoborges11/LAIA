@@ -85,7 +85,6 @@ Workflow chain (`.github/workflows/`):
 - `continuous_train.yml` → every 6 h on `vm2`; if Prometheus has `InputDrift`, `LabelShift`, `PerformanceDegradation` or `SubgroupDegradation` firing, dispatches `train.yml` with `final` (at most once per 24 h); `simulate_alert` input to test it
 - `dvc_ingest.yml` → daily on `vm1` (group `model-release`); `monitoring.ingest` appends labelled live flights (`predictions.instance` + `labels.arr_delay`) to `data/processed/flights.parquet`, exports rows older than 90 days to `data/monitoring/`, `dvc add`/`push`, deletes the exported rows, and pushes a `data-ingest/<date>` branch (PR if Actions may open one; merging starts Train). `dry_run` input
 - One-off VM steps (opening Postgres to VM2, `scripts/setup_monitoring_db.sh`, rollback) are in `docs/runbook.md`
-- `scripts/smoke_test_{training,serving}.sh` are **dev-local only**, not invoked by any workflow.
 
 **Branch protection:** PRs need 3 approvals (everyone except the author) and green CI before merge. The repo is private so that PRs don't trigger the self-hosted runner from third-party forks.
 
