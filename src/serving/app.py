@@ -6,9 +6,9 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_fastapi_instrumentator import metrics as instrumentator_metrics
 from starlette.concurrency import run_in_threadpool
 
-from serving import metrics
+from serving import metrics, store
 from serving.labels import save_labels
-from serving.model import load_model
+from serving.model import load_model, registered_version
 from serving.schemas import KNOWN_MODES, ClassifyRequest, ClassifyResponse
 
 # Without this only warnings reach the container logs, and the request_id
@@ -21,6 +21,9 @@ LATENCY_BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
 
 app = FastAPI(title="Flight Delay Severity API")
 model = load_model()
+model_version = registered_version()
+# Postgres monitoring tables (serving/store.py); None without MONITORING_DSN
+monitoring_store = store.from_env()
 
 # GET /metrics for Prometheus: latency, requests and status codes per endpoint.
 # /metrics itself is left out so the scrapes do not count as traffic.
@@ -54,6 +57,15 @@ def classify(request: ClassifyRequest) -> ClassifyResponse:
         len(flights),
     )
     metrics.record_classify(request.mode, predictions)
+    if monitoring_store is not None:
+        # Queued for a worker thread: never delays nor fails the response
+        monitoring_store.save_predictions(
+            request.request_id,
+            request.mode,
+            request.instances,
+            predictions,
+            model_version,
+        )
     return ClassifyResponse(classifications=predictions)
 
 
@@ -88,4 +100,8 @@ async def labels(request: Request) -> dict[str, str]:
     except Exception:
         metrics.LABELS_STORE_ERRORS.inc()
         logger.exception("labels: could not store payload")
+    # The JSONL above stays as a copy of everything that arrived; the tables
+    # are what the monitoring reads
+    if monitoring_store is not None:
+        monitoring_store.save_labels(payload)
     return {"status": "ok"}
