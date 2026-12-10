@@ -243,7 +243,9 @@ def test_evaluate_gate_final_model_uses_test_metrics():
 def test_evaluate_gate_final_model_vs_regular_production():
     """Final model (test_*) vs production with regular macro_f1.
 
-    Different metric types -> regression check is skipped with a message.
+    Candidate has test_macro_f1 but production has macro_f1 ->
+    re-evaluate production on candidate's test set.
+    If re-evaluation fails (no real MLflow), fall back to skipping.
     """
     run_id = "final_run"
     mock_run = MockRun(
@@ -270,10 +272,12 @@ def test_evaluate_gate_final_model_vs_regular_production():
     result = evaluate_gate(run_id, client, "flight-delay-classifier")
 
     assert result.passed is True
-    # Different metric types -> regression check skipped
+    # New behavior: tries to re-evaluate production on test set.
+    # Falls back to skipping with a warning message.
     assert "Skipping regression check" in result.checks["no_regression"][1]
-    assert "run uses test_macro_f1" in result.checks["no_regression"][1]
-    assert "production has macro_f1" in result.checks["no_regression"][1]
+    assert (
+        "could not evaluate production on test set" in result.checks["no_regression"][1]
+    )
 
 
 def test_evaluate_gate_final_model_fails_absolute_min():

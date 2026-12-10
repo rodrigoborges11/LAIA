@@ -20,7 +20,9 @@ import sys
 from typing import NamedTuple
 
 import mlflow
+import pandas as pd
 from mlflow.tracking import MlflowClient
+from sklearn.metrics import f1_score
 
 # Quality gate thresholds
 ABSOLUTE_MIN = 0.35
@@ -99,15 +101,89 @@ def get_production_primary_macro_f1(
         return None, None
 
 
+def _load_test_data(data_path: str, test_start: str) -> tuple[pd.DataFrame, pd.Series]:
+    """Load the test split from the data file.
+
+    Returns (X_test, y_test) where X_test has the raw input columns
+    and y_test has the target.
+    """
+    from pipeline.data import make_target, temporal_split
+    from pipeline.features import INPUT_COLUMNS
+
+    df = pd.read_parquet(data_path)
+    _, _, test = temporal_split(df, test_start=test_start)
+
+    X_test = test[INPUT_COLUMNS].copy()
+    y_test = make_target(test["ARR_DELAY"])
+
+    return X_test, y_test
+
+
+def evaluate_production_on_test_set(
+    client: MlflowClient,
+    model_name: str,
+    data_path: str,
+    test_start: str,
+) -> tuple[float | None, float | None, str | None]:
+    """Evaluate the production model on the test set.
+
+    Returns (test_macro_f1, test_f1_severe_delay, error_message).
+    If the production model doesn't exist or cannot be loaded,
+    returns (None, None, error_message).
+    """
+    try:
+        # Get production model version
+        prod_version = client.get_model_version_by_alias(model_name, "production")
+        prod_model_uri = f"models:/{prod_version.name}/{prod_version.version}"
+
+        # Load the production model
+        prod_model = mlflow.sklearn.load_model(prod_model_uri)
+
+        # Load test data
+        X_test, y_test = _load_test_data(data_path, test_start)
+
+        # Predict
+        y_pred = prod_model.predict(X_test)
+
+        # Calculate metrics
+        macro_f1 = float(
+            f1_score(
+                y_test,
+                y_pred,
+                average="macro",
+                labels=["on_time", "moderate_delay", "severe_delay"],
+                zero_division=0,
+            )
+        )
+
+        # Per-class F1 for severe_delay
+        per_class = f1_score(
+            y_test,
+            y_pred,
+            labels=["on_time", "moderate_delay", "severe_delay"],
+            average=None,
+            zero_division=0,
+        )
+        severe_f1 = float(per_class[2])  # severe_delay is index 2
+
+        return macro_f1, severe_f1, None
+
+    except mlflow.exceptions.MlflowException as e:
+        return None, None, f"No production model: {e}"
+    except Exception as e:
+        return None, None, f"Failed to evaluate production on test set: {e}"
+
+
 def evaluate_gate(
     run_id: str,
     client: MlflowClient,
     model_name: str,
+    data_path: str | None = None,
+    test_start: str = "2023-07-01",
 ) -> GateResult:
     """Evaluate all quality gate checks."""
     metrics = get_run_metrics(run_id, client)
     cv_folds = get_cv_fold_metrics(run_id, client)
-    prod_f1, prod_metric = get_production_primary_macro_f1(client, model_name)
 
     # Detect if this is a final-model run (evaluated on test set)
     run_macro_f1, run_metric = _get_primary_macro_f1(metrics)
@@ -121,10 +197,60 @@ def evaluate_gate(
         f"{run_metric}={run_macro_f1:.4f} > {ABSOLUTE_MIN}",
     )
 
+    # Get production model info
+    prod_f1, prod_metric = get_production_primary_macro_f1(client, model_name)
+
     # 2. No significant regression vs production
-    # Only compare same metric type: test_macro_f1 vs test_macro_f1,
-    # or macro_f1 vs macro_f1
-    if prod_f1 is not None and prod_metric == run_metric:
+    # If candidate has test_macro_f1 but production has macro_f1 (not test_macro_f1),
+    # re-evaluate production on the candidate's test set.
+    # This is valid for the first --final run (v4 has only macro_f1 from val set).
+    # If production already has test_macro_f1 (CT case: both have test_ metrics
+    # on different periods), we compare directly — re-evaluation would be in-sample.
+    if (
+        prod_f1 is not None
+        and prod_metric == "test_macro_f1"
+        and "test_macro_f1" in metrics
+    ):
+        # Both have test_macro_f1 — direct comparison (CT case or two final models)
+        msg = (
+            f"test_macro_f1={metrics['test_macro_f1']:.4f} > "
+            f"production(test_macro_f1={prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
+        )
+        checks["no_regression"] = (
+            metrics["test_macro_f1"] > prod_f1 - REGRESSION_TOLERANCE,
+            msg,
+        )
+    elif (
+        "test_macro_f1" in metrics and prod_f1 is not None and prod_metric == "macro_f1"
+    ):
+        # Candidate has test_macro_f1 but production has macro_f1 (from val set).
+        # Re-evaluate production on candidate's test set (valid for v4 vs first final)
+        resolved_data_path = data_path or "data/processed/flights.parquet"
+
+        prod_macro_f1, prod_severe_f1, error = evaluate_production_on_test_set(
+            client, model_name, resolved_data_path, test_start
+        )
+
+        if prod_macro_f1 is not None:
+            msg = (
+                f"test_macro_f1={metrics['test_macro_f1']:.4f} > "
+                f"production(test_macro_f1={prod_macro_f1:.4f}) "
+                f"- {REGRESSION_TOLERANCE}"
+            )
+            checks["no_regression"] = (
+                metrics["test_macro_f1"] > prod_macro_f1 - REGRESSION_TOLERANCE,
+                msg,
+            )
+        else:
+            # Fallback: skip regression check with warning
+            msg = (
+                "Skipping regression check: could not evaluate production on test set "
+                f"({error}). Production has macro_f1={prod_f1:.4f}, "
+                "candidate has test_macro_f1."
+            )
+            checks["no_regression"] = (True, msg)
+    elif prod_f1 is not None and prod_metric == run_metric:
+        # Same metric type (both macro_f1 or both test_macro_f1)
         msg = (
             f"{run_metric}={run_macro_f1:.4f} > "
             f"production({prod_metric}={prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
@@ -134,8 +260,7 @@ def evaluate_gate(
             msg,
         )
     elif prod_f1 is not None:
-        # Different metric types (e.g., run has test_macro_f1,
-        # production has macro_f1)
+        # Different metric types, no test_macro_f1 in candidate
         checks["no_regression"] = (
             True,
             "Skipping regression check: run uses "
@@ -149,6 +274,14 @@ def evaluate_gate(
         )
 
     # 3. Severe class not collapsing
+    # Use test_f1_severe_delay if available, else fallback
+    if "test_f1_severe_delay" in metrics:
+        run_severe_f1 = metrics["test_f1_severe_delay"]
+        severe_metric = "test_f1_severe_delay"
+    else:
+        run_severe_f1 = metrics.get("f1_severe_delay", 0.0)
+        severe_metric = "f1_severe_delay"
+
     checks["severe_min"] = (
         run_severe_f1 > SEVERE_MIN,
         f"{severe_metric}={run_severe_f1:.4f} > {SEVERE_MIN}",
@@ -199,13 +332,25 @@ def main() -> int:
         "--tracking-uri",
         default=os.getenv("MLFLOW_TRACKING_URI", "http://10.17.0.236:5000"),
     )
+    parser.add_argument(
+        "--data-path",
+        default=os.getenv("DATA_PATH", "data/processed/flights.parquet"),
+        help="Path to processed parquet for re-evaluating production model",
+    )
+    parser.add_argument(
+        "--test-start",
+        default="2023-07-01",
+        help="Test split start date (default: 2023-07-01)",
+    )
     args = parser.parse_args()
 
     mlflow.set_tracking_uri(args.tracking_uri)
     client = MlflowClient(tracking_uri=args.tracking_uri)
 
     print(f"Evaluating quality gate for run {args.run_id}...")
-    result = evaluate_gate(args.run_id, client, args.model_name)
+    result = evaluate_gate(
+        args.run_id, client, args.model_name, args.data_path, args.test_start
+    )
     print_result(result)
 
     if not result.passed:
