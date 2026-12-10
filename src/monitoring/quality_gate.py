@@ -107,7 +107,8 @@ def _load_test_data(data_path: str, test_start: str) -> tuple[pd.DataFrame, pd.S
     Returns (X_test, y_test) where X_test has the raw input columns
     and y_test has the target.
     """
-    from pipeline.data import INPUT_COLUMNS, make_target, temporal_split
+    from pipeline.data import make_target, temporal_split
+    from pipeline.features import INPUT_COLUMNS
 
     df = pd.read_parquet(data_path)
     _, _, test = temporal_split(df, test_start=test_start)
@@ -139,7 +140,7 @@ def evaluate_production_on_test_set(
         prod_model = mlflow.sklearn.load_model(prod_model_uri)
 
         # Load test data
-        X_test, y_test = _load_test_data(data_path, "2023-07-01")
+        X_test, y_test = _load_test_data(data_path, test_start)
 
         # Predict
         y_pred = prod_model.predict(X_test)
@@ -156,7 +157,6 @@ def evaluate_production_on_test_set(
         )
 
         # Per-class F1 for severe_delay
-
         per_class = f1_score(
             y_test,
             y_pred,
@@ -172,30 +172,6 @@ def evaluate_production_on_test_set(
         return None, None, f"No production model: {e}"
     except Exception as e:
         return None, None, f"Failed to evaluate production on test set: {e}"
-
-
-def _get_primary_macro_f1(metrics: dict[str, float]) -> tuple[float, str]:
-    """Get the primary macro-F1 for evaluation.
-
-    Uses test_macro_f1 for final model runs (trained on 2022+2023,
-    evaluated on test jul-dec 2023), falls back to macro_f1 for regular
-    runs with validation (jan-jun 2023). Returns (value, metric_name).
-    """
-    if "test_macro_f1" in metrics:
-        return metrics["test_macro_f1"], "test_macro_f1"
-    return metrics.get("macro_f1", 0.0), "macro_f1"
-
-
-def _get_primary_severe_f1(metrics: dict[str, float]) -> tuple[float, str]:
-    """Get the primary severe-delay F1 for evaluation.
-
-    Uses test_f1_severe_delay for final model runs,
-    falls back to f1_severe_delay for regular runs.
-    Returns (value, metric_name).
-    """
-    if "test_f1_severe_delay" in metrics:
-        return metrics["test_f1_severe_delay"], "test_f1_severe_delay"
-    return metrics.get("f1_severe_delay", 0.0), "f1_severe_delay"
 
 
 def evaluate_gate(
@@ -222,19 +198,20 @@ def evaluate_gate(
     )
 
     # Get production model info
-    prod_f1, prod_metric = get_production_primary_macro_f1(
-        client, "flight-delay-classifier"
-    )
+    prod_f1, prod_metric = get_production_primary_macro_f1(client, model_name)
 
     # 2. No significant regression vs production
-    # If candidate has test_macro_f1 but production has different metric type,
+    # If candidate has test_macro_f1 but production has macro_f1 (not test_macro_f1),
     # re-evaluate production on the candidate's test set.
+    # This is valid for the first --final run (v4 has only macro_f1 from val set).
+    # If production already has test_macro_f1 (CT case: both have test_ metrics
+    # on different periods), we compare directly — re-evaluation would be in-sample.
     if (
         prod_f1 is not None
         and prod_metric == "test_macro_f1"
         and "test_macro_f1" in metrics
     ):
-        # Both have test_macro_f1 — direct comparison
+        # Both have test_macro_f1 — direct comparison (CT case or two final models)
         msg = (
             f"test_macro_f1={metrics['test_macro_f1']:.4f} > "
             f"production(test_macro_f1={prod_f1:.4f}) - {REGRESSION_TOLERANCE}"
@@ -243,14 +220,15 @@ def evaluate_gate(
             metrics["test_macro_f1"] > prod_f1 - REGRESSION_TOLERANCE,
             msg,
         )
-    elif "test_macro_f1" in metrics and prod_f1 is not None:
-        # Candidate has test_macro_f1 but production has macro_f1 —
-        # re-evaluate production on the candidate's test set
-        data_path = "data/processed/flights.parquet"
-        test_start = "2023-07-01"
+    elif (
+        "test_macro_f1" in metrics and prod_f1 is not None and prod_metric == "macro_f1"
+    ):
+        # Candidate has test_macro_f1 but production has macro_f1 (from val set).
+        # Re-evaluate production on candidate's test set (valid for v4 vs first final)
+        resolved_data_path = data_path or "data/processed/flights.parquet"
 
         prod_macro_f1, prod_severe_f1, error = evaluate_production_on_test_set(
-            client, "flight-delay-classifier", data_path, test_start
+            client, model_name, resolved_data_path, test_start
         )
 
         if prod_macro_f1 is not None:
@@ -263,10 +241,6 @@ def evaluate_gate(
                 metrics["test_macro_f1"] > prod_macro_f1 - REGRESSION_TOLERANCE,
                 msg,
             )
-            # Also check severe on the same test set
-            prod_f1 = prod_macro_f1
-            # Update severe metric for production if needed
-            pass
         else:
             # Fallback: skip regression check with warning
             msg = (
@@ -314,7 +288,6 @@ def evaluate_gate(
     )
 
     # 4. All CV folds above minimum — REQUIRED, not optional
-    cv_folds = get_cv_fold_metrics(run_id, client)
     if cv_folds:
         min_fold = min(cv_folds)
         folds_str = ", ".join(f"{f:.4f}" for f in cv_folds)
@@ -359,13 +332,25 @@ def main() -> int:
         "--tracking-uri",
         default=os.getenv("MLFLOW_TRACKING_URI", "http://10.17.0.236:5000"),
     )
+    parser.add_argument(
+        "--data-path",
+        default=os.getenv("DATA_PATH", "data/processed/flights.parquet"),
+        help="Path to processed parquet for re-evaluating production model",
+    )
+    parser.add_argument(
+        "--test-start",
+        default="2023-07-01",
+        help="Test split start date (default: 2023-07-01)",
+    )
     args = parser.parse_args()
 
     mlflow.set_tracking_uri(args.tracking_uri)
     client = MlflowClient(tracking_uri=args.tracking_uri)
 
     print(f"Evaluating quality gate for run {args.run_id}...")
-    result = evaluate_gate(args.run_id, client, args.model_name)
+    result = evaluate_gate(
+        args.run_id, client, args.model_name, args.data_path, args.test_start
+    )
     print_result(result)
 
     if not result.passed:
