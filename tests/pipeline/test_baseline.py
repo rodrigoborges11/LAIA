@@ -3,8 +3,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 import skops.io
+from sklearn.metrics import f1_score
 
-from pipeline.data import CLASSES
+import pipeline.train
+from pipeline.data import CLASSES, temporal_split
 from pipeline.features import INPUT_COLUMNS
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 from pipeline.train import api_like, dvc_version, parse_args
@@ -88,3 +90,55 @@ def test_drop_adds_to_day_of_month_instead_of_replacing_it():
     # Review of PR #33: --drop DISTANCE alone used to bring DAY_OF_MONTH back.
     assert parse_args(["--drop", "DISTANCE"]).drop == ["DAY_OF_MONTH", "DISTANCE"]
     assert parse_args(["--drop", "DAY_OF_MONTH"]).drop == ["DAY_OF_MONTH"]
+
+
+def test_final_scores_the_test_once_and_registers_the_model_trained_on_all(
+    tmp_path, monkeypatch
+):
+    df = pd.read_csv(CI_SAMPLE, parse_dates=["FL_DATE"])
+    data = tmp_path / "flights.parquet"
+    df.to_parquet(data)
+    logged, tags = {}, {}
+    monkeypatch.setattr(
+        pipeline.train, "log_training_run", lambda model, **kw: logged.update(kw)
+    )
+    monkeypatch.setattr(
+        pipeline.train,
+        "MlflowClient",
+        lambda: type("C", (), {"set_tag": lambda _, r, k, v: tags.update({k: v})})(),
+    )
+
+    pipeline.train.main(["--data", str(data), "--final", "--n-estimators", "20"])
+
+    metrics, params = logged["metrics"], logged["params"]
+    # Names the quality gate reads; no in-sample validation macro_f1
+    assert {"test_macro_f1", "test_f1_severe_delay", "cv_macro_f1_mean"} <= set(metrics)
+    assert {f"cv_fold_{k}_macro_f1" for k in range(1, 6)} <= set(metrics)
+    assert "macro_f1" not in metrics
+    assert params["n_train"] == len(df) and params["final"] and params["cv"]
+    assert tags == {"final": "true"}
+
+    # The test score comes from a model that never saw Jul-Dec 2023
+    train, val, test = temporal_split(df)
+    pipe = build_pipeline(
+        "lightgbm",
+        drop=["DAY_OF_MONTH"],
+        n_estimators=20,
+        learning_rate=0.1,
+        num_leaves=63,
+    )
+    pipe.fit(pd.concat([train, val])[INPUT_COLUMNS], pd.concat([train, val])["target"])
+    y_pred = pipe.predict(test[INPUT_COLUMNS])
+    expected = f1_score(test["target"], y_pred, average="macro")
+    assert metrics["test_macro_f1"] == pytest.approx(expected)
+
+    # Subgroups: top 10 carriers and top 20 origins (+ "other"), same test set
+    carriers = [k for k in metrics if k.startswith("subgroup.carrier.")]
+    origins = [k for k in metrics if k.startswith("subgroup.origin.")]
+    assert 0 < len(carriers) <= 11 and 0 < len(origins) <= 21
+    top = test["OP_UNIQUE_CARRIER"].value_counts().index[0]
+    mask = (test["OP_UNIQUE_CARRIER"] == top).to_numpy()
+    expected_top = f1_score(
+        test["target"][mask], y_pred[mask], labels=CLASSES, average="macro"
+    )
+    assert metrics[f"subgroup.carrier.{top}.macro_f1"] == pytest.approx(expected_top)
