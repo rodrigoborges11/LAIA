@@ -241,6 +241,18 @@ def evaluate_gate(
                 metrics["test_macro_f1"] > prod_macro_f1 - REGRESSION_TOLERANCE,
                 msg,
             )
+            # Also check severe delay on the same test set
+            if "test_f1_severe_delay" in metrics:
+                run_severe = metrics["test_f1_severe_delay"]
+                msg = (
+                    f"test_f1_severe_delay={run_severe:.4f} > "
+                    f"production(test_f1_severe_delay={prod_severe_f1:.4f}) "
+                    f"- {REGRESSION_TOLERANCE}"
+                )
+                checks["no_regression_severe"] = (
+                    run_severe > prod_severe_f1 - REGRESSION_TOLERANCE,
+                    msg,
+                )
         else:
             # Fallback: skip regression check with warning
             msg = (
