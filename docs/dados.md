@@ -76,6 +76,8 @@ A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` 
 
 A importância vem do baseline treinado com os dados todos (soma do ganho das divisões de cada feature, em percentagem do total).
 
+Há ainda uma feature opcional, `HOLIDAY_DAYS` (`--holidays`): os dias, com sinal, até ao feriado federal dos EUA mais próximo. Está desligada por omissão (ver "Feriados dos EUA" abaixo). Fica atrás de uma opção do `add_features` pela mesma razão do `DAY_OF_MONTH`: os modelos guardados sem ela têm de continuar a receber as mesmas colunas.
+
 **O que se tira daqui:**
 
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
@@ -170,6 +172,20 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 - **Porquê: as tabelas congeladas envelhecem.** No treino cada voo vê os seus 30 dias anteriores, sempre frescos; na previsão vê a tabela do fim do treino. Com a tabela do mês anterior a feature ajuda (fold 5, junho com a tabela de maio: 0,422, o melhor fold de todas as runs). Com a tabela de um mês atípico prejudica (fold 1, fevereiro com a tabela de janeiro e as tempestades de inverno: 0,329). Na validação, uma só tabela de dezembro de 2022 serve seis meses e dá 0,353.
 - **Limitação do desenho, medida:** guardar as tabelas dentro do modelo torna a API independente de qualquer base de dados, mas as médias só estão frescas logo a seguir a um treino. Estas features só compensariam com retreino frequente (por exemplo, o treino contínuo disparado por drift).
 
+### Feriados dos EUA: com e sem, nos dados completos (10 Dez)
+
+`HOLIDAY_DAYS` = dias até ao feriado federal mais próximo (−2 dois dias antes, 0 no dia, +1 no dia seguinte), do `USFederalHolidayCalendar` do pandas, com os dias observados (o Natal de 2022 conta a 26). Fica numa só coluna, porque um `IS_HOLIDAY` seria o mesmo que `HOLIDAY_DAYS == 0`. `flights.parquet`, `63 · 0,1 · 500`, 5 folds, tag `experiment=holidays`.
+
+| Run | `cv_macro_f1_mean` | `cv_macro_f1_std` | Folds (fev → jun) | Validação jan–jun |
+|---|---|---|---|---|
+| **Sem** (`1b80fc7d`) | **0,3809** | **0,0088** | 0,370 · 0,382 · 0,379 · 0,378 · 0,397 | 0,3765 |
+| Com `--holidays` (`286ee024`) | 0,3849 | 0,0099 | 0,387 · 0,372 · 0,382 · 0,381 · 0,402 | 0,3829 |
+
+- **Fica desligada** (decisão do grupo no #47): +0,0040 fica abaixo da margem de 0,005, a mesma regra das features históricas e do `num_leaves=127`.
+- Melhora 4 dos 5 folds, mas o de março (sem feriados federais) desce 0,0098, e o desvio-padrão sobe. O custo é pequeno: 68 s de treino contra 64 s.
+- **Trabalho futuro:** com mais anos de treino (cada feriado só aparece uma vez em 2022), o ganho pode passar a margem. O código fica pronto: basta o `--holidays`.
+- Confirmado que um modelo com a feature, guardado pelo MLflow com skops, volta a carregar pelo `serving.model.load_model` (o caminho da API) e prevê o mesmo: a opção vai no `kw_args` do `FunctionTransformer`, que já tinha o `drop`.
+
 ## Limitações e próximos passos
 
 - **Informação limitada:** só se usa o horário. A meteorologia e os atrasos do voo anterior do mesmo avião explicam boa parte dos atrasos, mas não se sabem antes da partida, ou não vêm no pedido da avaliação.
@@ -179,5 +195,5 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
   - sem `DISTANCE` e `CRS_ELAPSED_TIME`;
   - com e sem pesos por classe;
   - features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora);
-  - feriados.
+  - ~~feriados~~ (testado: fica desligado, 10 Dez, ver acima).
 - **Antes do deploy final:** retreinar com 2022 + 2023 e avaliar uma única vez no teste.
