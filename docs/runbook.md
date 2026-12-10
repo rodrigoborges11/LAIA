@@ -42,6 +42,48 @@ Secret `MONITORING_DSN` = `postgresql+psycopg://monitoring_writer:<password>@10.
 (o `+psycopg` é obrigatório: a imagem só tem o psycopg 3). Com ele, o próximo
 `deploy.yml` passa o DSN à API e o `rolling_f1.yml` começa a escrever o F1.
 
+### Testes manuais com Postgres
+
+Os testes de `tests/monitoring/test_schema.py` precisam de um Postgres e, no
+CI, ficam nos saltados (o runner do GitHub não chega às VMs). Antes de mexer
+no `schema.py`, correr no portátil num Postgres descartável (nunca contra a
+VM1 nem com o compose do MLflow: os testes criam e mexem nas tabelas, e um
+`down -v` desse compose apaga a base de dados do MLflow):
+
+```bash
+docker run --rm -d --name pg-test -p 127.0.0.1:5433:5432 \
+  -e POSTGRES_PASSWORD=test postgres:16-alpine
+MONITORING_DSN=postgresql+psycopg://postgres:test@localhost:5433/postgres \
+  uv run pytest tests/monitoring/test_schema.py -v
+docker stop pg-test   # o --rm apaga o contentor e os dados
+```
+
+Depois de uma alteração ao schema (ou à escrita na API), confirmar na VM2 que
+a API grava de facto: ver a última linha, mandar um `/classify` com
+`request_id` (sem ele não se grava) e ver outra vez; o valor tem de mudar.
+
+```bash
+ssh admin@10.17.0.240
+last() { docker exec laia-serving python -c "
+import os, sqlalchemy as sa
+e = sa.create_engine(os.environ['MONITORING_DSN'])
+with e.connect() as c:
+    print(c.execute(sa.text('SELECT max(created_at) FROM monitoring.predictions')).scalar())"; }
+last
+curl -s localhost:8080/classify -H 'Content-Type: application/json' -d '{
+  "request_id": "runbook-check-'$(date +%s)'", "mode": "sandbox",
+  "instances": [{"FL_DATE": "2024-01-08", "OP_UNIQUE_CARRIER": "AA",
+    "ORIGIN": "JFK", "DEST": "LAX", "CRS_DEP_TIME": 900}]}'
+sleep 2; last
+```
+
+O pedido vai como `sandbox`, por isso não entra no F1 nem no drift (só leem
+`live`).
+
+Estado a 9 Dez: 7 passam; o `test_predictions_columns` falha porque espera
+`request_id` do tipo `uuid` e o schema usa `String(64)` (texto), que é o que
+a API grava. O #40 do Duarte alinha o teste com o schema.
+
 ## Monitorização na VM2
 
 Corre sozinha no merge (`monitoring.yml`). Grafana em `http://10.17.0.240:3000`
