@@ -16,6 +16,7 @@ def cross_validate(
     drop: list[str] | None = None,
     end: str = "2023-07-01",
     hist_features: bool = False,
+    holidays: bool = False,
     **params,
 ) -> dict[str, float]:
     """Macro-F1 per fold plus mean and std, under the names the quality gate reads.
@@ -24,7 +25,9 @@ def cross_validate(
     """
     scores = []
     for _, train, val in time_folds(df, end=end):
-        pipe = build_pipeline(model, drop=drop, hist_features=hist_features, **params)
+        pipe = build_pipeline(
+            model, drop=drop, hist_features=hist_features, holidays=holidays, **params
+        )
         pipe.fit(train[fit_columns(hist_features)], train["target"].astype(str))
         # Same metric definition as the main validation run.
         metrics, figure = compute_classification_metrics(

@@ -5,6 +5,7 @@ uv run python -m pipeline.train --data data/processed/flights.parquet --register
 uv run python -m pipeline.train --experiment feature_ablation --drop DISTANCE
 uv run python -m pipeline.train --cv
 uv run python -m pipeline.train --cv --hist-features
+uv run python -m pipeline.train --cv --holidays
 uv run python -m pipeline.train --data data/processed/flights.parquet --final --register
 """
 
@@ -62,6 +63,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--hist-features",
         action="store_true",
         help="features históricas dos 30 dias anteriores (pipeline/history.py)",
+    )
+    p.add_argument(
+        "--holidays",
+        action="store_true",
+        help="dias até/desde o feriado federal dos EUA mais próximo (HOLIDAY_DAYS)",
     )
     p.add_argument(
         "--final",
@@ -141,7 +147,11 @@ def main(argv=None) -> None:
             "num_leaves": args.num_leaves,
         }
     model = build_pipeline(
-        args.model, drop=args.drop, hist_features=args.hist_features, **params
+        args.model,
+        drop=args.drop,
+        hist_features=args.hist_features,
+        holidays=args.holidays,
+        **params,
     )
 
     def fit(data: pd.DataFrame) -> float:
@@ -176,6 +186,7 @@ def main(argv=None) -> None:
             drop=args.drop,
             end=args.test_start,
             hist_features=args.hist_features,
+            holidays=args.holidays,
             **params,
         )
 
@@ -193,6 +204,7 @@ def main(argv=None) -> None:
             "cv": args.cv,
             "final": args.final,
             "hist_features": args.hist_features,
+            "holidays": args.holidays,
             **params,
         },
         metrics=metrics,
