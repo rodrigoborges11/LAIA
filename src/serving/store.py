@@ -102,13 +102,15 @@ def _int(value: object) -> int | None:
 
 
 def dep_hour(crs_dep_time: int | None) -> int | None:
-    """Scheduled departure hour, 0-23, from HHMM (856 -> 8, 2400 -> 0).
+    """Scheduled departure hour from HHMM (856 -> 8), computed as in
+    pipeline.features and monitoring.drift (CRS_DEP_TIME // 100).
 
     The drift reference uses the hour, so storing HHMM would read as drift.
+    Values outside 0-2400 are not times and give None.
     """
     if crs_dep_time is None or not 0 <= crs_dep_time <= 2400:
         return None
-    return crs_dep_time // 100 % 24
+    return crs_dep_time // 100
 
 
 def day_of_week(fl_date: date | None) -> int | None:
@@ -213,6 +215,8 @@ class MonitoringStore:
         """Queues the rows of one /classify batch; returns at once."""
         self._submit(
             PREDICTIONS,
+            request_id,
+            mode,
             prediction_rows,
             request_id,
             mode,
@@ -223,7 +227,14 @@ class MonitoringStore:
 
     def save_labels(self, payload: object) -> None:
         """Queues the rows of one /labels delivery; returns at once."""
-        self._submit(LABELS, label_rows, payload)
+        summary = payload if isinstance(payload, dict) else {}
+        self._submit(
+            LABELS,
+            summary.get("request_id"),
+            summary.get("mode"),
+            label_rows,
+            payload,
+        )
 
     def flush(self) -> None:
         """Waits for the queued writes (tests, shutdown)."""
@@ -234,20 +245,40 @@ class MonitoringStore:
         self.engine.dispose()
 
     def _submit(
-        self, table: sa.TableClause, build_rows: Callable[..., list[dict]], *args
+        self,
+        table: sa.TableClause,
+        request_id: object,
+        mode: object,
+        build_rows: Callable[..., list[dict]],
+        *args,
     ) -> None:
+        # request_id goes to the logs, so a lost batch can be traced; the mode
+        # label lets the dashboards compare the live flights classified with
+        # the live rows stored
+        labels = {"table": table.name, "mode": metrics.mode_label(mode)}
         if not self._slots.acquire(blocking=False):
-            metrics.MONITORING_STORE_DROPPED.labels(table=table.name).inc()
-            logger.warning("monitoring store: queue full, %s batch dropped", table.name)
+            metrics.MONITORING_STORE_DROPPED.labels(**labels).inc()
+            logger.warning(
+                "monitoring store: queue full, %s batch request_id=%s dropped",
+                table.name,
+                request_id,
+            )
             return
         try:
-            self._executor.submit(self._write, table, build_rows, args)
+            self._executor.submit(
+                self._write, table, request_id, labels, build_rows, args
+            )
         except RuntimeError:  # executor shut down (API stopping)
             self._slots.release()
-            metrics.MONITORING_STORE_DROPPED.labels(table=table.name).inc()
+            metrics.MONITORING_STORE_DROPPED.labels(**labels).inc()
 
     def _write(
-        self, table: sa.TableClause, build_rows: Callable[..., list[dict]], args
+        self,
+        table: sa.TableClause,
+        request_id: object,
+        labels: dict[str, str],
+        build_rows: Callable[..., list[dict]],
+        args,
     ) -> None:
         try:
             # Built here, in the worker, to keep the request path free
@@ -255,18 +286,24 @@ class MonitoringStore:
             if rows:
                 with self.engine.begin() as conn:
                     conn.execute(_insert(self.engine, table), rows)
-                metrics.MONITORING_ROWS_WRITTEN.labels(table=table.name).inc(len(rows))
+                metrics.MONITORING_ROWS_WRITTEN.labels(**labels).inc(len(rows))
         except sa.exc.OperationalError as error:
             # Database down or unreachable: one line, not a traceback per batch
-            metrics.MONITORING_STORE_ERRORS.labels(table=table.name).inc()
+            metrics.MONITORING_STORE_ERRORS.labels(**labels).inc()
             logger.warning(
-                "monitoring store: database unavailable, %s batch not stored (%s)",
+                "monitoring store: database unavailable, %s batch request_id=%s "
+                "not stored (%s)",
                 table.name,
+                request_id,
                 str(error.orig).splitlines()[0] if error.orig else type(error).__name__,
             )
         except Exception:
-            metrics.MONITORING_STORE_ERRORS.labels(table=table.name).inc()
-            logger.exception("monitoring store: could not write to %s", table.name)
+            metrics.MONITORING_STORE_ERRORS.labels(**labels).inc()
+            logger.exception(
+                "monitoring store: could not write %s batch request_id=%s",
+                table.name,
+                request_id,
+            )
         finally:
             self._slots.release()
 
