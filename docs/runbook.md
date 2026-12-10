@@ -80,9 +80,8 @@ sleep 2; last
 O pedido vai como `sandbox`, por isso não entra no F1 nem no drift (só leem
 `live`).
 
-Estado a 9 Dez: 7 passam; o `test_predictions_columns` falha porque espera
-`request_id` do tipo `uuid` e o schema usa `String(64)` (texto), que é o que
-a API grava. O #40 do Duarte alinha o teste com o schema.
+Esperado: os 8 passam (desde o #40, o `test_predictions_columns` espera
+`request_id` como texto, `String(64)`, que é o que a API grava).
 
 ## Monitorização na VM2
 
