@@ -48,7 +48,7 @@ jobs:
         if: ${{ env.MONITORING_DSN != '' }}
         run: |
           docker pull -q "$TRAINING_IMAGE"
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
             -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
             -v /home/admin/laia-textfile:/textfile \
             -e MONITORING_DSN \
@@ -59,7 +59,7 @@ jobs:
       - name: Drift
         if: ${{ !cancelled() && env.MONITORING_DSN != '' }}
         run: |
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
             -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
             -v /home/admin/laia-textfile:/textfile \
             -e MONITORING_DSN -e MLFLOW_TRACKING_URI \

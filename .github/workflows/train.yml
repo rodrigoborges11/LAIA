@@ -31,7 +31,9 @@ env:
 # The containers run as the runner's user (--user), not as the image's
 # "app" (uid 1000): the checkout belongs to the runner (uid 1001 on VM1), and
 # DVC writes .dvc/config.local, its cache and the data into it. HOME=/tmp
-# because that uid has no home inside the image.
+# because that uid has no home inside the image, and USER because it has no
+# name there either: DVC and MLflow call getpass.getuser(), which reads USER
+# before /etc/passwd ("getpwuid(): uid not found: 1001" without it).
 jobs:
   train:
     runs-on: [self-hosted, vm1]
@@ -52,7 +54,7 @@ jobs:
       - name: Pull data with DVC (inside training image)
         run: |
           docker run --rm \
-            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
             -v "$PWD:/repo" -w /repo \
             -v /home/admin/dvc-store:/home/admin/dvc-store:ro \
             --entrypoint /bin/bash \
@@ -69,7 +71,7 @@ jobs:
           # image. On a merge that changes src/pipeline, images.yml rebuilds
           # the image in parallel and :latest is still the old one here.
           RUN_ID=$(docker run --rm \
-            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
             -v "$PWD:/repo" -w /repo -e PYTHONPATH=/repo/src \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
@@ -83,7 +85,7 @@ jobs:
         if: ${{ github.event_name == 'push' || inputs.promote_to_staging }}
         run: |
           docker run --rm \
-            --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" \
             -v "$PWD:/repo" -w /repo \
             -e PYTHONPATH=/repo/src \
             --network host \
