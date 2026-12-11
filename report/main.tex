@@ -636,6 +636,19 @@ step. Because every final version carries its commit, data version and test
 metrics, a rollback only has to point the alias back, which takes about a
 minute.
 
+Fig.~\ref{fig:mlflow} shows the registry at the time of the submission:
+versions 1 to 4 from the baseline phase (10 November), v5 (10 December) and
+v6 (11 December), which holds both aliases.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/mlflow_versions_2026-12-11.png}
+\caption{MLflow registry of \texttt{flight-delay-classifier} on
+11 December: six versions, with \texttt{production} and \texttt{staging} on
+v6.}
+\label{fig:mlflow}
+\end{figure}
+
 \subsection{Inference API}
 \label{sec:api}
 % Owner: Tiago
