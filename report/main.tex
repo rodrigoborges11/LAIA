@@ -37,7 +37,7 @@
 \title{An End-to-End MLOps Pipeline for Flight Arrival Delay\\Severity Classification}
 
 \author{
-  \IEEEauthorblockN{Alex \todo{last name}}
+  \IEEEauthorblockN{Alexandre Rodrigues}
   \IEEEauthorblockA{DEI, University of Coimbra\\
                     \todo{email}}
   \and
@@ -251,16 +251,14 @@ group scored 13 variants on the 38\,000 labelled live flights of
 failed from those that did not; model size, regularisation and the 2023 data
 did not. With the current configuration, adding it back gives 0.363 live
 (v5: 0.347, v4: 0.364) and 0.3886 on the test set (v5: 0.3794). The 7~December
-ablation was never repeated after the grid changed the configuration, and with
-the new configuration its gain in the CV mean is more than twice as large
-(0.0060 against 0.0025). The feature
+ablation was never repeated after the grid changed the configuration; with
+the new configuration the CV mean rises from 0.3809 to 0.3869, a gain of
+0.0060, above the margin and more than twice the 0.0025 measured on
+7~December. The feature
 returned on 11~December. The choice was made on the live flights, with the
 test set only as a reference: the variant with the best test score (0.395,
-square-root class weights) was 0.033 worse live. The final run confirms it
-offline as well: with the day of the month, the CV mean is 0.3869 against
-0.3809 without it, a gain above the margin that the CV would have shown had
-the ablation been repeated. The lesson is that an ablation has to be repeated
-when the configuration changes.
+square-root class weights) was 0.033 worse live. The lesson is that an
+ablation has to be repeated when the configuration changes.
 
 \emph{Hyperparameters.} A small grid (no Optuna, for lack of time) on the
 development sample: \texttt{num\_leaves} $\in \{31, 63\}$,
