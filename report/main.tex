@@ -8,7 +8,7 @@
 %  Section owners (also in \section comments below):
 %    1. Dataset and preprocessing            — Alex
 %    2. Model architecture and training      — Alex
-%    3. MLOps pipeline design and impl.      — Rodrigo
+%    3. MLOps pipeline design and impl.      — Rodrigo (Inference API: Tiago)
 %    4. Monitoring and drift detection       — Rodrigo + Duarte
 %    5. Discussion and reflections           — all (1 paragraph each)
 % ============================================================
@@ -45,9 +45,9 @@
   \IEEEauthorblockA{DEI, University of Coimbra\\
                     \todo{email}}
   \and
-  \IEEEauthorblockN{Tiago \todo{last name}}
+  \IEEEauthorblockN{Tiago Carvalho}
   \IEEEauthorblockA{DEI, University of Coimbra\\
-                    \todo{email}}
+                    uc2021232186@student.uc.pt}
   \and
   \IEEEauthorblockN{Rodrigo Borges}
   \IEEEauthorblockA{DEI, University of Coimbra\\
@@ -58,13 +58,24 @@
 
 % --- Abstract -------------------------------------------------
 \begin{abstract}
-\todo{Rodrigo — 150 a 200 palavras. Problema (classificar severidade de
-atrasos de chegada dos voos BTS 2022--2023 em três classes), motivação,
-arquitetura a muito alto nível (API FastAPI + MLflow + CI/CD + monitoring),
-resultado principal (macro-F1 atingido + contraste com baseline), e o
-que é novo neste trabalho (pipeline único end-to-end + promoção
-automática condicional + drift por subgrupo). Escreve-se por último,
-quando tudo o resto estiver fechado.}
+% Draft (11 Dec): re-read once every chapter is final.
+We present an end-to-end MLOps system that classifies the arrival delay of
+US domestic flights into three classes (on time, moderate, severe) from
+information known before departure, trained on 13.3 million flights from
+the Bureau of Transportation Statistics (2022--2023) and served to a live
+leaderboard. A single scikit-learn pipeline (feature engineering and
+LightGBM) is the only artefact that is trained, registered in MLflow,
+baked into the serving image and deployed. Every merge that changes the model or the serving code runs a chain of
+GitHub Actions workflows: training inside a versioned image with
+DVC-tracked data, a quality gate, contract tests against a deployed
+staging API, and a promotion rule that replaces the production model only
+when it is measurably better. Prometheus and Grafana monitor the API,
+the rolling macro-F1 overall and per subgroup, and input and label drift;
+alerts can trigger retraining. The production model reaches a test
+macro-F1 of 0.389 against 0.292 for the majority-class baseline. Live
+monitoring caught a regression that offline evaluation had missed; it was
+diagnosed on the labelled live flights, fixed, and the corrected model
+was promoted with no manual step.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -73,10 +84,46 @@ MLOps, flight delay prediction, LightGBM, MLflow, drift detection, CI/CD
 
 % --- 0. Introduction (ownership: Rodrigo) ---------------------
 \section{Introduction}
-\todo{Rodrigo — 1 página. Contexto (BTS, 2022--2023, classes
-\texttt{on\_time}/\texttt{moderate\_delay}/\texttt{severe\_delay}), o
-critério do enunciado (robustez e automação antes de performance), a
-estrutura do documento (secção a secção).}
+Flight delays are costly for airlines and passengers, and an early estimate
+of how late a flight will arrive is useful long before departure. This
+project frames the problem as three-class classification of the arrival
+delay of US domestic flights: \texttt{on\_time} (less than 15~minutes),
+\texttt{moderate\_delay} (15 to 59~minutes) and \texttt{severe\_delay}
+(60~minutes or more), using only information available before the
+scheduled departure. The data are the Bureau of Transportation Statistics
+on-time performance records for 2022 and 2023~\cite{bts2023}: 13.3~million
+flights after removing cancelled and diverted ones, with severe delays in
+about 7\,\% of them. Macro-F1 is the main metric, so that the two delay
+classes weigh as much as the majority class.
+
+The assignment puts the engineering first: reproducibility, automation,
+reliability and monitoring are valued over predictive performance. The
+model is served through an inference API that an external leaderboard
+calls with batches of 2024 flights, in a \emph{sandbox} mode and in a
+\emph{live} mode whose true delays arrive hours later through a
+\texttt{/labels} endpoint. This setting brings the problems a real
+deployment has: delayed labels, data from a period the model never saw,
+an endpoint that must not go down, and the need to change the model
+without breaking it.
+
+Our design rests on three choices. First, one artefact: a single
+scikit-learn pipeline contains the feature engineering and the classifier,
+so training and serving cannot diverge. Second, every change goes through
+the same automated path, from a pull request to training in a versioned
+image, a quality gate, contract tests on a deployed staging API and a
+conditional promotion to production. Third, production is watched: live
+macro-F1, per-subgroup metrics and drift are computed every hour, and
+alerts can trigger retraining.
+
+The rest of the paper follows the system. Section~\ref{sec:data} describes
+the dataset and its preprocessing, and Section~\ref{sec:model} the model
+and the training strategy, including temporal cross-validation.
+Section~\ref{sec:mlops} covers the infrastructure, CI/CD, experiment
+tracking, model versioning and the inference API. Section~\ref{sec:monitor}
+presents monitoring and drift detection, with a regression caught in
+production as a case study. Section~\ref{sec:discussion} discusses the
+results and the challenges each team member faced, and the last section
+concludes.
 
 % --- 1. Dataset and preprocessing (ownership: Alex) -----------
 \section{Dataset and Preprocessing Steps}
@@ -469,25 +516,282 @@ v5: 63/500, no day of month & test & 0.379 & 0.716 & 0.231 & 0.191 \\
 \section{MLOps Pipeline Design and Implementation}
 \label{sec:mlops}
 % Owner: Rodrigo
-\todo{Rodrigo — topologia das VMs (VM1 MLflow + staging + DVC remote,
-VM2 produção + monitoring), workflows GitHub Actions (ci, images,
-train, build, deploy), CI com build das duas imagens antes do treino,
-treino dentro da imagem (reprodutibilidade), MLflow Registry com
-aliases staging/production, quality gate automático, promoção
-automática condicional (decisão 9), DVC como remote na VM1 e ingestão
-automática de labels.}
+\subsection{Infrastructure and CI/CD}
+% Owner: Rodrigo
+
+\textbf{Topology.} The system runs on two virtual machines inside the
+university network (Table~\ref{tab:topology}). VM1 hosts everything that
+produces a model; VM2 hosts only what the leaderboard calls and what watches
+it, so a training run can never take memory from the production API.
+
+\begin{table}[htbp]
+\caption{Infrastructure}
+\label{tab:topology}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{0.2\columnwidth}p{0.72\columnwidth}@{}}
+\toprule
+VM1 (8~GiB) & MLflow server (PostgreSQL backend, proxied artefact store),
+DVC remote, staging API (port 8001), \texttt{monitoring} schema (predictions
+and labels), self-hosted runner \texttt{vm1} \\
+VM2 (4~GiB) & Production API (port 8080), Prometheus, Grafana,
+Alertmanager, node-exporter, self-hosted runner \texttt{vm2} \\
+GitHub & Actions (CI, image builds), GHCR (images), branch protection \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{One artefact, two images.} The model is a single scikit-learn
+\texttt{Pipeline} (feature engineering and LightGBM) serialised by MLflow, so
+training and serving cannot apply different transformations. Two Docker
+images are built on GitHub-hosted runners and pushed to GHCR: a training
+image (\texttt{laia-training}) and a serving image (\texttt{laia-serving}).
+Every training run executes \emph{inside} the training image, with the data
+pulled from DVC: the runner itself needs only Docker, and a run can be
+reproduced from its logged Git commit, DVC version and image.
+
+\textbf{Workflow chain.} Every change reaches \texttt{main} through a pull
+request with three approvals and green CI (lint, pre-commit, 203 tests, and
+\texttt{promtool} tests of the alert rules). After the merge, GitHub Actions
+chains four workflows:
+\begin{enumerate}
+\item \textbf{Train} (VM1), on changes to \texttt{src/pipeline} or to a
+\texttt{.dvc} file: temporal cross-validation, one evaluation on the
+held-out test set (Jul--Dec 2023), refit on all data, registration in
+MLflow, and the quality gate, which sets the \texttt{@staging} alias
+(detailed in the next subsection).
+\item \textbf{Build} (VM1): bakes the \texttt{@staging} model into the
+serving image, so production never depends on MLflow at runtime.
+\item \textbf{Promote} (VM1): starts that image as a real staging API and
+runs contract tests over HTTP (a 1200-flight batch, latency below
+100~ms per flight, no 5xx in 1000 malformed requests, all three classes
+returned). It then promotes automatically only if the candidate beats
+production by more than 0.005 macro-F1; otherwise production is kept and a
+team member may force the promotion, which is recorded in the run summary.
+\item \textbf{Deploy} (VM2): pulls the \texttt{:production} image and
+restarts the API; the image it replaces is kept as
+\texttt{:previous-production}.
+\end{enumerate}
+Rollback is deliberately manual (\texttt{rollback.yml}): it re-tags
+\texttt{:previous-production}, points the \texttt{@production} alias back,
+redeploys and checks that VM2 serves the expected model version. Making it
+automatic risked a loop between a bad new model and continuous training.
+
+\textbf{Data versioning and live data.} The 13.3~M training flights are
+versioned with DVC, with the remote on VM1. A daily workflow
+(\texttt{dvc\_ingest.yml}) appends the labelled live flights to the training
+data, skipping duplicates, pushes the new version to DVC and opens a branch
+for review. Merging it is what triggers a retraining, so a human decides
+when 2024 data reaches a model. The same workflow enforces the 90-day
+retention of the monitoring tables: older rows are exported to Parquet,
+pushed to DVC, and only then deleted from PostgreSQL.
+
+\subsection{Inference API}
+\label{sec:api}
+% Owner: Tiago
+The model is served by a small FastAPI application (\texttt{src/serving/})
+packaged in its own Docker image. At startup it loads the registered sklearn
+pipeline baked into the image, so it never needs to reach MLflow at runtime;
+the same pipeline that was trained computes the features, which keeps
+training and serving consistent by construction. If no model is found, the
+API falls back to a dummy classifier, and \texttt{GET /health} reports which
+one is loaded. In production the container runs on VM2 and is published on
+host port 8080, because port 8000 is blocked on the course VMs.
+
+\textbf{Endpoints.} \texttt{POST /classify} receives a batch
+\texttt{\{request\_id, mode, instances\}} and returns one class per flight,
+in the same order. \texttt{POST /labels} receives the true outcomes of a
+batch after it has been scored, and \texttt{GET /metrics} exposes the
+counters read by Prometheus (Section~\ref{sec:monitor}).
+
+\textbf{Input validation.} Each flight is validated with a pydantic schema.
+The leaderboard sends 36 fields per flight while the model uses eight, so
+unknown fields are ignored instead of rejected, and fields added to the feed
+later cannot break the API. The date, carrier, origin and destination must
+be present but may be \texttt{null}, because one incomplete flight must not
+fail a batch of a thousand: missing values reach the model as such, and
+LightGBM handles them natively, as it does with carriers and airports never
+seen in training. Values of the wrong type still return HTTP~422, so
+malformed requests are rejected explicitly rather than turned into silent
+predictions.
+
+\textbf{Sandbox and live traffic.} Every request carries a \texttt{mode}.
+\texttt{live} batches are the scored ones; \texttt{sandbox} batches repeat
+January 2024 flights every few minutes to check that the endpoint works.
+Mixing them would distort every monitoring signal, since the sandbox would
+look like a stream of identical January flights. The API never discards a
+batch because of its mode, but labels every metric and every stored row with
+it: \texttt{live}, \texttt{sandbox}, or \texttt{other} for a missing or
+unexpected value, which also keeps the number of time series fixed. Only
+\texttt{live} feeds the rolling macro-F1, drift detection and continuous
+training.
+
+\textbf{Receiving labels.} \texttt{/labels} always answers HTTP~200,
+because the leaderboard treats any other status as the endpoint being down.
+A body that is not JSON is logged and dropped, and a write that fails is
+logged and counted, without failing the request. Each delivery is also
+appended, as it arrives, to a raw file on a VM2 folder mounted into the
+container, which survives redeployments. Labels whose \texttt{request\_id}
+has no stored prediction, for example after a restart, are kept as well:
+they cannot be joined for the rolling F1, but they are still valid training
+data.
+
+\textbf{Storing predictions and labels.} The API writes one row per flight to
+two PostgreSQL tables on VM1, \texttt{monitoring.predictions} (with the
+whole input flight, so it can later become training data) and
+\texttt{monitoring.labels}, both keyed by \texttt{(request\_id,
+flight\_index)}; a view joins them for the monitoring jobs. The writes use
+\texttt{INSERT \dots{} ON CONFLICT DO NOTHING}, so a batch delivered twice is
+stored once. They run on a single background thread with a bounded queue of
+200 batches, so a slow or unreachable database never delays nor fails
+\texttt{/classify}: with PostgreSQL stopped, five batches of 1000 flights
+were still answered in 0.06~s. Rows written, failed and dropped are counted
+per table and mode in \texttt{/metrics}, and the API connects with a role
+that can only read and insert.
+
+\textbf{Testing.} Unit tests send the request and the labels delivery
+exactly as documented by the leaderboard, flights with every field set to
+\texttt{null}, unseen carriers and airports, unknown fields and a batch of
+1000 flights, against a pipeline trained on the CI sample; the storage is
+tested against SQLite, including duplicates, orphan labels and a full
+queue. Before each promotion, contract tests run the same kind of checks
+over HTTP against the deployed staging container
+(Section~\ref{sec:mlops}).
 
 % --- 4. Monitoring and drift (ownership: Rodrigo + Duarte) ----
 \section{Monitoring and Drift Detection Approach}
 \label{sec:monitor}
 % Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
-\todo{Rodrigo/Duarte — Prometheus + Grafana na VM2, /metrics da API,
-métricas por subgrupo (top-10 carriers + top-20 aeroportos + bucket
-"other", decisão 6), rolling macro-F1 24h (principal) + 6h (secundária),
-PSI para numéricas e Chi\textsuperscript{2} para categóricas, alertas
-no Grafana (performance, drift, latência, erros, subgrupo),
-continuous training acionado por drift/degradação (decisão 5),
-rollback manual documentado em runbook (decisão 12).}
+\subsection{Monitoring Infrastructure}
+% Owner: Rodrigo
+
+The API exposes \texttt{/metrics} for Prometheus: request rate, latency and
+status codes per endpoint, plus counters of classified flights per class and
+per mode. Only \texttt{live} traffic feeds the model-quality signals; the
+leaderboard's \texttt{sandbox} traffic is counted separately. Every
+prediction and every label is also written to PostgreSQL by a background
+thread with a bounded queue, so a slow database never delays
+\texttt{/classify}.
+
+Quality and drift cannot be computed inside the API, because labels arrive
+hours after the predictions. An hourly job on VM2 joins predictions and
+labels, computes the rolling macro-F1 and the drift statistics, and writes
+them as text files that node-exporter serves to Prometheus. Grafana shows a
+single dashboard with four rows: API health, live predictions per class,
+quality (rolling and per subgroup) and drift.
+
+\subsection{Drift Detection}
+% Owner: Rodrigo
+
+Each hour the live flights of the last 24~h are compared with a profile of
+the training data (\texttt{configs/drift\_reference.json}) using the
+Population Stability Index (PSI) per feature: carrier, origin, destination
+and scheduled departure hour. The usual reading applies: below 0.1 stable,
+0.1--0.25 some shift, above 0.25 drift. A chi-squared p-value is also shown
+for the categorical features but not alerted on: with thousands of flights a
+day almost any difference is significant, whereas PSI measures how large the
+shift is. The PSI of the true labels detects label shift (more delays than
+in training). Day of week and month are excluded, since a 24-hour window
+always looks drifted against a whole year.
+
+PSI must be read with knowledge of how the traffic arrives. The leaderboard
+sends flights in departure-time order, so a few hours of traffic cover only
+part of the day, and the departure-hour PSI exceeded 0.25 on 11~December
+although nothing had changed in the population.
+
+\subsection{Alerting and Continuous Training}
+% Owner: Rodrigo
+
+Alerts are Prometheus rules, routed by Alertmanager (Table~\ref{tab:alerts}).
+The quality and drift rules only count while their input files are less
+than 2~h old; a separate \texttt{MonitoringStale} alert fires when the
+hourly job stops, so a broken pipeline cannot hide behind silent alerts.
+
+\begin{table}[htbp]
+\caption{Alert rules}
+\label{tab:alerts}
+\centering
+\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+Alert & Condition \\
+\midrule
+\texttt{PerformanceDegradation} & live macro-F1 (24~h) $< 0.32$ for 2~h \\
+\texttt{SubgroupDegradation} & subgroup macro-F1 $< 0.25$, $> 50$ flights \\
+\texttt{InputDrift} & PSI of an input feature $> 0.25$ \\
+\texttt{LabelShift} & PSI of the labels $> 0.25$ \\
+\texttt{MonitoringStale} & metrics older than 3~h \\
+\texttt{ApiDown} & API not scraped for 2~min \\
+\texttt{LatencyRegression} & p95 of \texttt{/classify} $> 5$~s for 10~min \\
+\texttt{ApiErrors} & 5xx rate $> 1\,\%$ for 10~min \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Every 6~h, \texttt{continuous\_train.yml} reads the firing alerts from
+Prometheus; if a drift or performance alert is active and no training ran in
+the last 24~h, it starts a final training run. The new model goes through
+the same gate, contract tests and promotion rule as any other, so continuous
+training can replace the production model only with one that is measurably
+better.
+
+GitHub runs scheduled workflows on a best-effort basis: between 9 and
+11~December the hourly monitoring job ran only twice. \texttt{MonitoringStale}
+was the only alert firing, which is how the problem was found. The same two
+steps now also run from VM2's own crontab, while the GitHub schedule remains.
+
+\subsection{Case Study: a Regression Caught in Production}
+% Owner: Rodrigo
+
+On 10~December the first model trained on all of 2022--2023 (v5) reached
+production. Offline it tied the previous model (test macro-F1 0.3794 against
+0.3802). On the morning of 11~December the live-predictions panel
+(Fig.~\ref{fig:grafana}) showed it predicting \texttt{severe\_delay} for
+41\,\% of the flights of 29~February 2024, against 6\,\% in reality; its
+live macro-F1 that day was 0.233.
+
+We exported the 38\,000 labelled live flights and scored thirteen variants of
+the model on them, each also evaluated on the Jul--Dec 2023 test set. Model
+size, regularisation, the 2023 data and the calendar features did not
+separate the failing models from the others; only the day-of-month feature,
+removed by an ablation on 7~December, did. Without it, the model could not
+attach a bad day in the training data to its date and spread it over every
+flight with the same month and weekday. The ablation had been run with the
+configuration of the time and was not repeated after the hyperparameter
+grid changed it; with the final configuration the cross-validation shows
+the gain too (0.3869 against 0.3809).
+
+Restoring the feature gave a test macro-F1 of 0.3886 and a live macro-F1
+of 0.363 (v5: 0.347). The variant with the best test score (square-root
+class weights, 0.395) was 0.033 worse live, so the choice was made on live
+data. The fix was a one-line change. Its merge trained, gated, tested,
+promoted and deployed the new model (v6) in 35~minutes with no manual step,
+the first fully automatic promotion of a final model.
+
+After the promotion we compared v6 with v4 on every 2024 day that had
+labels: three live days and one sandbox day (31~January, 1\,000 flights).
+v6 was better than v5 on three of the four days, but it was not better than
+v4: the average macro-F1 was 0.324 for v6 and 0.346 for v4. The reason is
+that v6 still predicts too many severe delays on calm days: 26\,\% of the
+sandbox flights, when only 2.5\,\% were severe (v4: 6\,\%). The only place
+where v6 beats v4 is the 2023 test set (0.389 against 0.380), and that
+comparison favours v6, because the v6 model scored on the test had seen
+January--June 2023 and v4 had seen only 2022.
+
+We kept v6 and did not roll back to v4, for three reasons. The evidence is
+four days, and most of the difference comes from one day of 1\,000
+flights. A rollback would have gone against the gate and the promotion rule
+the team had fixed in advance. And it would have been done on the day of
+the submission, without the labels of the next day. We record it as a known
+limitation and as the reason for the shadow stage proposed below.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/grafana_v5_2026-12-11_1126.png}
+\caption{Grafana on 11 December, with v5 in production: API health (top)
+and live predictions per class (bottom).}
+\label{fig:grafana}
+\end{figure}
 
 % --- 5. Discussion and reflections (ownership: all) -----------
 \section{Discussion of Results and Reflections}
@@ -517,18 +821,64 @@ calendar from the start, instead of trusting the offline numbers alone.
 \todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
 nas métricas por subgrupo.}
 
-\subsection{\todo{Tiago}}
-\todo{Tiago — 1 parágrafo: desafios no \texttt{/labels} e na integração
-com o leaderboard, decisões sobre sandbox vs live.}
+\subsection{Tiago Carvalho}
+Most of the difficulty in the API came from the leaderboard being an
+external client we could not change and did not fully know. Its rules
+shaped the design more than the model did: \texttt{/labels} can never
+answer an error, a batch cannot fail because of one flight, and the label
+format was only confirmed after it started arriving, which is why every
+delivery is also stored raw. The \texttt{mode} field was the most
+important decision: treating sandbox and live traffic the same would have
+been simpler, but the repeated January sandbox flights would have dominated
+every monitoring signal. Adding the PostgreSQL writes taught me that
+monitoring must never become a way for the API to fail, so they run outside
+the request and are themselves monitored. It also showed that the same
+feature computed in two places drifts apart: the stored departure hour
+first differed from the one used by drift detection, and we aligned them.
+With more time, I would test the storage against a real PostgreSQL in CI,
+not only SQLite, since the two differ in details such as types and schemas.
 
 \subsection{Rodrigo Borges}
-\todo{Rodrigo — 1 parágrafo: desafios na CI de imagens, no staging
-deployado, na monitorização e no DVC no CI/CD.}
+The hardest part was not building the pipeline but making each stage fail
+loudly. Building the images before training, deploying staging as a real
+container, and promoting only through contract tests each caught a bug that
+the model metrics would never have shown. Two lessons came from production
+itself. First, offline evaluation is not enough: v5 passed every gate and
+still failed on live flights, and only live
+monitoring and an evaluation on live flights showed why. Second, the
+monitoring needs monitoring: the hourly job silently stopped because GitHub
+skips scheduled workflows, and only an alert on stale metrics revealed it.
+With more time I would evaluate every candidate on recent live flights
+before promotion, not only on the 2023 test set.
 
 % --- 6. Conclusion (ownership: Rodrigo) -----------------------
 \section{Conclusion}
-\todo{Rodrigo — meia página. O que foi entregue, limitações conhecidas
-(as do Plano B), próximos passos se tivéssemos mais tempo.}
+We delivered an MLOps system in which every model in production can be
+traced to a Git commit, a DVC data version and a training image, and in
+which a merge is enough to train, validate, test, promote and deploy a new
+model. The production model reaches a test macro-F1 of 0.389, against
+0.292 for the majority-class baseline. More importantly, the system proved
+itself in operation: live monitoring revealed that a model which passed
+every offline check over-predicted severe delays on 2024 flights, the
+cause was found by evaluating candidate models on the labelled live
+flights, and the fix reached production in 35~minutes with no manual step.
+
+The main limitations are known. The predictive ceiling, around 0.39
+macro-F1 in every variant we tried, comes from the information available
+before departure: there is no weather and no propagation of delays along
+an aircraft's rotation. The quality gate and the promotion rule use a test
+set from 2023, which, as our case study shows, can disagree with live
+2024 traffic; the balanced class weights over-predict severe delays on calm
+2024 days. Continuous training and the ingestion of live data are
+implemented but conservative: retraining is limited to once a day, and new
+data enter the training set only through a reviewed pull request. Finally,
+GitHub's scheduled workflows are best-effort, so the hourly monitoring job
+now also runs from the VM's own scheduler.
+
+With more time, we would add a shadow or canary stage that evaluates every
+candidate on recent labelled live flights before promotion, add weather and
+delay-propagation features, and replace the fixed 2023 test set with a
+rolling evaluation window as live data accumulate.
 
 % --- Bibliography ---------------------------------------------
 \bibliographystyle{IEEEtran}
