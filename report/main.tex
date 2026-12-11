@@ -429,6 +429,19 @@ data. The fix was a one-line change. Its merge trained, gated, tested,
 promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
+After the promotion we compared v6 with v4, the model trained on 2022 only,
+on every 2024 day with labels: the three live days and the sandbox flights
+of 31~January. v6 beats v5 on three of the four days, but not v4
+(average macro-F1 0.324 against 0.346): with the balanced class weights it
+still predicts severe delays too often on calm days (26\,\% of the sandbox
+flights, against 2.5\,\% in reality, and 6\,\% for v4). We did not roll back
+to v4. The difference rests on four days, most of it on one day of 1\,000
+flights, while on the 3.5~million flights of the 2023 test set v6 is ahead
+(0.389 against 0.380). A rollback on that evidence would have overridden
+the gate and the promotion rule that the team fixed in advance, on the day
+of the submission. It is recorded as a known limitation instead, and as the
+reason for the shadow stage below.
+
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\columnwidth]{figures/grafana_v5_2026-12-11_1126.png}
@@ -497,7 +510,8 @@ macro-F1 in every variant we tried, comes from the information available
 before departure: there is no weather and no propagation of delays along
 an aircraft's rotation. The quality gate and the promotion rule use a test
 set from 2023, which, as our case study shows, can disagree with live
-2024 traffic. Continuous training and the ingestion of live data are
+2024 traffic; the balanced class weights over-predict severe delays on calm
+2024 days. Continuous training and the ingestion of live data are
 implemented but conservative: retraining is limited to once a day, and new
 data enter the training set only through a reviewed pull request. Finally,
 GitHub's scheduled workflows are best-effort, so the hourly monitoring job
