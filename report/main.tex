@@ -755,6 +755,22 @@ plots~\cite{prometheus,grafana}. The metrics are computed with the same
 definitions as in training, so the live numbers can be read next to the
 test-set ones.
 
+Fig.~\ref{fig:quality} shows these panels on 10--11 December. The 24-hour
+macro-F1 fell from about 0.37 to 0.23 as the flights answered by v5 entered
+the window, while the offline score of the production model stayed near
+0.38; that gap is what the performance alert watches. The subgroups fell at
+the same time, so the problem was the model as a whole and not one airline
+or airport.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/grafana_quality_2026-12-11.png}
+\caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
+and 6~h with the offline score of the production model (left), and the
+24-hour macro-F1 per carrier (middle) and per origin airport (right).}
+\label{fig:quality}
+\end{figure*}
+
 \subsection{Drift Detection}
 % Owner: Rodrigo
 
@@ -772,7 +788,18 @@ always looks drifted against a whole year.
 PSI must be read with knowledge of how the traffic arrives. The leaderboard
 sends flights in departure-time order, so a few hours of traffic cover only
 part of the day, and the departure-hour PSI exceeded 0.25 on 11~December
-although nothing had changed in the population.
+although nothing had changed in the population (Fig.~\ref{fig:drift}).
+Carrier, origin and destination stayed close to zero, and the PSI of the
+labels stayed below 0.005, so there was no label shift.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/grafana_drift_2026-12-11.png}
+\caption{Grafana, drift row, 10--11 December: PSI per input feature against
+the training data, with the 0.25 alert threshold in red (left), PSI of the
+labels (middle), and live flights and labels in the last 24~hours (right).}
+\label{fig:drift}
+\end{figure*}
 
 \subsection{Alerting and Continuous Training}
 % Owner: Rodrigo
