@@ -26,6 +26,7 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
 \usepackage{multirow}
+\usepackage[section]{placeins} % floats stay in their own section
 
 % Small helper so each owner can mark TODOs that are easy to grep for.
 % Usage: \todo{text} — shows up in red in the PDF.
@@ -645,7 +646,7 @@ Fig.~\ref{fig:mlflow} shows the registry at the time of the submission:
 versions 1 to 4 from the baseline phase (10 November), v5 (10 December) and
 v6 (11 December), which holds both aliases.
 
-\begin{figure}[htbp]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=\columnwidth]{figures/mlflow_versions_2026-12-11.png}
 \caption{MLflow registry of \texttt{flight-delay-classifier} on
@@ -730,6 +731,24 @@ over HTTP against the deployed staging container
 \section{Monitoring and Drift Detection Approach}
 \label{sec:monitor}
 % Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/grafana_quality_2026-12-11.png}
+\caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
+and 6~h with the offline score of the production model (left), and the
+24-hour macro-F1 per carrier (middle) and per origin airport (right).}
+\label{fig:quality}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/grafana_drift_2026-12-11.png}
+\caption{Grafana, drift row, 10--11 December: PSI per input feature against
+the training data, with the 0.25 alert threshold in red (left), PSI of the
+labels (middle), and live flights and labels in the last 24~hours (right).}
+\label{fig:drift}
+\end{figure*}
+
 \subsection{Monitoring Infrastructure}
 % Owner: Rodrigo
 
@@ -780,15 +799,6 @@ the window, while the offline score of the production model stayed near
 the same time, so the problem was the model as a whole and not one airline
 or airport.
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/grafana_quality_2026-12-11.png}
-\caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
-and 6~h with the offline score of the production model (left), and the
-24-hour macro-F1 per carrier (middle) and per origin airport (right).}
-\label{fig:quality}
-\end{figure*}
-
 \subsection{Drift Detection}
 % Owner: Rodrigo
 
@@ -810,15 +820,6 @@ although nothing had changed in the population (Fig.~\ref{fig:drift}).
 Carrier, origin and destination stayed close to zero, and the PSI of the
 labels stayed below 0.005, so there was no label shift.
 
-\begin{figure*}[t]
-\centering
-\includegraphics[width=\textwidth]{figures/grafana_drift_2026-12-11.png}
-\caption{Grafana, drift row, 10--11 December: PSI per input feature against
-the training data, with the 0.25 alert threshold in red (left), PSI of the
-labels (middle), and live flights and labels in the last 24~hours (right).}
-\label{fig:drift}
-\end{figure*}
-
 \subsection{Alerting and Continuous Training}
 % Owner: Rodrigo
 
@@ -833,7 +834,7 @@ carriers and airports) were firing, because the poor answers of v5 were
 still inside the 24-hour window; the API, drift and staleness rules were
 inactive.
 
-\begin{figure}[htbp]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=\columnwidth]{figures/prometheus_alerts_2026-12-11.png}
 \caption{Prometheus alerts on 11 December, 19:24 UTC: the two quality
@@ -889,6 +890,16 @@ production. Offline it tied the previous model (test macro-F1 0.3794 against
 41\,\% of the flights of 29~February 2024, against 6\,\% in reality; its
 live macro-F1 that day was 0.233.
 
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/grafana_v5_2026-12-11_1126.png}
+\caption{Grafana on 11 December, v5 in production: live flights classified
+per second, by predicted class. Before 07:00, on the flights of 29~February,
+a large part of the predictions are \texttt{severe\_delay} (blue); in the
+database the share was 41\,\%.}
+\label{fig:grafana}
+\end{figure}
+
 Scoring thirteen variants on the 38\,000 labelled live flights pointed to
 the day of the month, removed on 7~December (Section~\ref{sec:selection}
 gives the analysis). The decision to bring it back followed the group's CV
@@ -909,7 +920,7 @@ January--June 2023 and v4 had seen only 2022.
 
 Fig.~\ref{fig:liveF1} shows the four days.
 
-\begin{figure}[htbp]
+\begin{figure}[!htbp]
 \centering
 \includegraphics[width=\columnwidth]{figures/live_f1_by_day.png}
 \caption{Macro-F1 of v4, v5 and v6 on the same labelled 2024 flights, per
@@ -923,16 +934,6 @@ flights. A rollback would have gone against the gate and the promotion rule
 the team had fixed in advance. And it would have been done on the day of
 the submission, without the labels of the next day. We record it as a known
 limitation and as the reason for the shadow stage proposed below.
-
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=\columnwidth]{figures/grafana_v5_2026-12-11_1126.png}
-\caption{Grafana on 11 December, v5 in production: live flights classified
-per second, by predicted class. Before 07:00, on the flights of 29~February,
-a large part of the predictions are \texttt{severe\_delay} (blue); in the
-database the share was 41\,\%.}
-\label{fig:grafana}
-\end{figure}
 
 % --- 5. Discussion and reflections (ownership: all) -----------
 \section{Discussion of Results and Reflections}
