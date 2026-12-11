@@ -59,7 +59,7 @@ Sem leakage mas inúteis: `Flights` (sempre 1), `Year`/`Quarter`/`Month`/`DayofM
 
 ## Features do baseline (`src/pipeline/features.py`)
 
-A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Os modelos treinados desde 7 Dez usam 9: o `DAY_OF_MONTH` sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), mas o `add_features` continua a calculá-lo, porque o modelo em produção foi guardado com uma referência a esta função e ainda o espera (ver abaixo). Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
+A API recebe 8 colunas originais (`INPUT_COLUMNS`), e a função `add_features` transforma-as nas features do modelo: as 10 da tabela. Entre 7 e 11 Dez os modelos usaram 9, sem o `DAY_OF_MONTH`; voltou a 11 Dez (ver abaixo). O `add_features` calculou-o sempre, porque os modelos guardados têm uma referência a esta função. Está dentro do pipeline, por isso treino e API aplicam exatamente a mesma transformação.
 
 | Feature | Origem | Porquê | Importância (gain) |
 |---|---|---|---|
@@ -83,6 +83,19 @@ Há ainda uma feature opcional, `HOLIDAY_DAYS` (`--holidays`): os dias, com sina
 - **Origem e companhia são as features mais importantes** (38 % juntas). É também uma razão concreta para a monitorização por companhia e por aeroporto de origem que o enunciado pede (secção 3C): se o comportamento de uma companhia ou aeroporto mudar, o modelo é dos primeiros a sofrer.
 - **`DAY_OF_MONTH` pesa 11,7 %, o que é suspeito.** Junto com o mês identifica o dia exato, e com um único ano de treino o modelo pode estar a decorar acontecimentos de 2022 que não se repetem (tempestades, a crise operacional de dezembro de 2022). É a primeira coisa a testar: uma run sem esta feature, comparada na validação.
   **Resultado (7 Dez): saiu.** Com a CV temporal nos dados completos, o `cv_macro_f1_mean` passa de 0,3810 para 0,3785 sem ela (−0,0025; no `dev_sample`, −0,0013). A regra do grupo era tirá-la se piorasse menos de 0,005: o ganho não compensa o risco de decorar datas de 2022 que não se repetem em 2024. Runs `dc04e4ab` e `e4141f57` no MLflow, `experiment=feature_ablation`. Sai no `train.py` (`ALWAYS_DROP`, em todas as runs; o `--drop` só acrescenta), não do `add_features`: se a função deixasse de o calcular, o modelo em produção (que espera 10 features) deixava de conseguir prever depois do próximo deploy.
+  **11 Dez: o `DAY_OF_MONTH` volta.** Em live, o v5 (sem ele) previa `severe_delay` em 41 % dos voos de 29 fev 2024 (a realidade: 6 %) e teve macro-F1 0,233 nesse dia, contra 0,314 do v4 (com ele). Treinámos variantes e avaliámo-las nos mesmos 38 000 voos live com label (27–29 fev 2024); o teste jul-dez 2023 dá-se só como referência:
+
+  | Variante | Teste jul-dez 2023 | Live 27–29 fev | Live 29 fev | % severe previsto a 29 fev |
+  |---|---|---|---|---|
+  | v5: 2022+2023, sem `DAY_OF_MONTH` | 0,3794 | 0,347 | 0,233 | 41 % |
+  | v4: só 2022, com `DAY_OF_MONTH`, modelo pequeno | 0,3802 | 0,364 | 0,314 | 24 % |
+  | v4 sem `DAY_OF_MONTH` | 0,3724 | 0,353 | 0,230 | 42 % |
+  | Tamanho do v4, 2022+2023, sem `DAY_OF_MONTH` | 0,3755 | 0,346 | 0,218 | 42 % |
+  | Sem dia da semana / sem dia da semana nem mês | 0,3745 / 0,3678 | 0,338 / 0,319 | 0,265 / 0,248 | 37 % / 49 % |
+  | Mais regularização (`min_child_samples` 2000) | 0,3753 | 0,344 | 0,215 | 42 % |
+  | **v5 com `DAY_OF_MONTH` (a configuração nova)** | **0,3886** | **0,363** | **0,306** | 22 % |
+
+  Só o `DAY_OF_MONTH` separa os modelos que falham a 29 fev dos que não falham: nem o tamanho do modelo, nem a regularização, nem os dados de 2023, nem tirar o calendário. A CV de 7 Dez media o efeito em fev–jun 2023, meses que o treino já tinha visto noutro ano; um dia que nunca existiu no treino (29 de fevereiro) mostrou o contrário. Avaliação feita à mão a 11 Dez, com os voos live exportados do Postgres (só leitura).
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.

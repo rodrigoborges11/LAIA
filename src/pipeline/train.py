@@ -26,9 +26,11 @@ from pipeline.data import temporal_split
 from pipeline.features import CATEGORICAL, INPUT_COLUMNS, NUMERIC, fit_columns
 from pipeline.model import SKOPS_TRUSTED_TYPES, build_pipeline
 
-# Out of every model since the ablation of 7 Dec. Dropped here and not in
-# add_features, so the model already in production keeps working.
-ALWAYS_DROP = ["DAY_OF_MONTH"]
+# Empty since 11 Dec: DAY_OF_MONTH, out since the ablation of 7 Dec, is back.
+# Without it the models over-predicted severe delays on live 2024 flights
+# (docs/dados.md, "DAY_OF_MONTH volta"). Kept so a feature can again leave
+# every run without touching the API, as add_features still computes it.
+ALWAYS_DROP: list[str] = []
 
 
 def parse_args(argv=None) -> argparse.Namespace:
@@ -46,8 +48,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         nargs="+",
         default=[],
         choices=CATEGORICAL + NUMERIC,
-        help="features a tirar além do DAY_OF_MONTH, que sai sempre (ablação), "
-        "ex.: --drop DISTANCE",
+        help="features a tirar (ablação), ex.: --drop DISTANCE",
     )
     p.add_argument(
         "--experiment",
