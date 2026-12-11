@@ -826,6 +826,19 @@ Prometheus alerts page and in Grafana. Alertmanager runs and can send them
 by email, but no mail account was configured, so in this deployment the
 alerts are watched on the dashboards, and continuous training reads them
 from Prometheus directly.
+Fig.~\ref{fig:alerts} shows the alerts page on the evening of 11~December:
+\texttt{PerformanceDegradation} and \texttt{SubgroupDegradation} (for 26
+carriers and airports) were firing, because the poor answers of v5 were
+still inside the 24-hour window; the API, drift and staleness rules were
+inactive.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{figures/prometheus_alerts_2026-12-11.png}
+\caption{Prometheus alerts on 11 December, 19:24 UTC: the two quality
+alerts firing, the other six inactive.}
+\label{fig:alerts}
+\end{figure}
 The quality and drift rules only count while their input files are less
 than 2~h old; a separate \texttt{MonitoringStale} alert fires when the
 hourly job stops, so a broken pipeline cannot hide behind silent alerts.
