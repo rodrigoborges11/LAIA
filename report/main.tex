@@ -41,9 +41,9 @@
   \IEEEauthorblockA{DEI, University of Coimbra\\
                     uc2022249408@student.uc.pt}
   \and
-  \IEEEauthorblockN{Duarte \todo{last name}}
+  \IEEEauthorblockN{Duarte Pereira}
   \IEEEauthorblockA{DEI, University of Coimbra\\
-                    \todo{email}}
+                    uc2022236193@student.uc.pt}
   \and
   \IEEEauthorblockN{Tiago Carvalho}
   \IEEEauthorblockA{DEI, University of Coimbra\\
@@ -586,6 +586,26 @@ when 2024 data reaches a model. The same workflow enforces the 90-day
 retention of the monitoring tables: older rows are exported to Parquet,
 pushed to DVC, and only then deleted from PostgreSQL.
 
+\subsection{Experiment and Model Versioning}
+% Owner: Duarte
+The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs with full traceability: code version (Git commit SHA), data version (DVC commit), hyperparameters, metrics, and the serialized pipeline artefact \cite{mlflow}. Three key conventions ensure reproducibility:
+
+\begin{itemize}
+    \item \textbf{Naming:} Registered model \texttt{flight-delay-classifier}; experiment \texttt{flight-delay-severity}; runs tagged with \texttt{git\_commit}, \texttt{dvc\_version}, \texttt{triggered\_by}, \texttt{split.val\_start}, \texttt{split.test\_start}.
+    \item \textbf{Aliases (no stages):} Only two aliases are used — \texttt{staging} (candidate model, automatically set when quality gate passes) and \texttt{production} (live model). The deprecated \texttt{Staging}/\texttt{Production} stages are not used.
+    \item \textbf{Quality gate:} Before a model reaches \texttt{staging}, the automated gate (\texttt{src/monitoring/quality\_gate.py}) enforces four criteria on the test set (Jul–Dec 2023, evaluated once before retraining on all data):
+    \begin{enumerate}
+        \item \texttt{test\_macro\_f1 > 0.35} (absolute minimum, baseline 0.292)
+        \item \texttt{test\_macro\_f1 > production\_test\_macro\_f1 - 0.01} (no significant regression on the same test set; when production predates the expanded test set, it is re-evaluated on the candidate's test set)
+        \item \texttt{test\_f1\_severe\_delay > 0.15} (rare class does not collapse)
+        \item All five CV folds \texttt{> 0.32} (temporal stability)
+    \end{enumerate}
+    Only if all checks pass is the model version assigned the \texttt{staging} alias.
+    \item \textbf{Promotion to production:} Automatic if (a) staging contract tests pass (latency < 100 ms/flight, three classes present, no 5xx), (b) \texttt{test\_macro\_f1\_staging > test\_macro\_f1\_production + 0.005}. Otherwise the production model is kept; a manual \texttt{force} promotion is possible (recorded in the run summary). The first final model (v5) reached \texttt{staging} via the gate but the automatic promotion failed with "no metric in common" (the previous production model only had \texttt{macro\_f1} from the validation set), so it was promoted manually with \texttt{force}. The v6 promotion was fully automatic, completing the merge-to-production cycle in 35 minutes.
+\end{itemize}
+
+This scheme guarantees that every final model version in the registry is tied to a specific Git commit, DVC data snapshot, and validated test-set metrics, enabling full auditability and rollback within a minute via the \texttt{rollback.yml} workflow.
+
 \subsection{Inference API}
 \label{sec:api}
 % Owner: Tiago
@@ -679,6 +699,29 @@ labels, computes the rolling macro-F1 and the drift statistics, and writes
 them as text files that node-exporter serves to Prometheus. Grafana shows a
 single dashboard with four rows: API health, live predictions per class,
 quality (rolling and per subgroup) and drift.
+
+\subsection{Rolling Macro-F1 and Subgroup Metrics}
+% Owner: Duarte
+To satisfy the requirement of detecting performance degradation in specific subgroups even when overall performance remains stable (the assignment, Section 3C), the monitoring stack computes and exposes two complementary metric families:
+
+\subsubsection{Rolling Macro-F1}
+The \texttt{compute\_rolling\_f1.py} script (executed hourly by \texttt{rolling\_f1.yml} on VM2 and also from VM2's own crontab, since GitHub scheduled workflows are best-effort) reads the \texttt{monitoring.predictions} and \texttt{monitoring.labels} tables (PostgreSQL on VM1, schema \texttt{monitoring}), joins on \texttt{(request\_id, flight\_index)}, filters \texttt{mode='live'} (sandbox traffic is excluded), and computes:
+\begin{itemize}
+    \item \texttt{rolling\_macro\_f1\_24h} — primary KPI for the leaderboard and the main performance alert (\texttt{< 0.32 for > 2 h})
+    \item \texttt{rolling\_macro\_f1\_6h} — secondary, faster signal for acute issues
+\end{itemize}
+Results are written as Prometheus textfile collector files to \texttt{/home/admin/laia-textfile}, scraped by Prometheus, and visualised in Grafana \cite{prometheus,grafana}.
+
+\subsubsection{Subgroup Metrics}
+To meet the assignment's requirement (Section 3C) of detecting performance degradation affecting specific subgroups even when overall performance remains stable, the same script computes macro-F1 per subgroup for the top-K entities by volume (decision 6):
+\begin{itemize}
+    \item \textbf{Carriers:} top 10 by flight count in the window (\texttt{OP\_UNIQUE\_CARRIER})
+    \item \textbf{Origins:} top 20 by flight count (\texttt{ORIGIN})
+    \item All remaining entities are aggregated into a single \texttt{other} bucket
+\end{itemize}
+Metrics are exposed as \texttt{laia\_subgroup\_macro\_f1\{group, value\}} with labels \texttt{group} (\texttt{carrier}|\texttt{origin}) and \texttt{value} (e.g., \texttt{AA}, \texttt{JFK}). A dedicated Prometheus alert \texttt{SubgroupDegradation} fires if any subgroup with \texttt{volume > 50 flights/24 h} has \texttt{macro\_f1 < 0.25}. This allows catching silent degradation on high-volume routes (e.g., a carrier's performance dropping due to schedule changes) that would be masked in the aggregate macro-F1.
+
+Both metric families are computed from first principles on the joined prediction/label data, ensuring the same metric definitions offline and online.
 
 \subsection{Drift Detection}
 % Owner: Rodrigo
@@ -817,9 +860,10 @@ would do differently is to repeat every ablation when the configuration
 changes, and to keep a small evaluation on dates outside the training
 calendar from the start, instead of trusting the offline numbers alone.
 
-\subsection{\todo{Duarte}}
-\todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
-nas métricas por subgrupo.}
+\subsection{Duarte Pereira}
+The initial quality gate compared the candidate's \texttt{test\_macro\_f1} with the production model's validation \texttt{macro\_f1}, two different periods. Fixing this for the transition from v4 (trained on 2022 only) to the first final model required re-evaluating the production model on the candidate's test set; when both models have \texttt{test\_macro\_f1} (the continuous-training case), the gate compares them directly, because re-evaluation would be in-sample.
+
+The label storage design — dual write to PostgreSQL (structured, queryable) and JSONL (immutable raw copy) — proved essential when the \texttt{/labels} endpoint received orphan labels after a serving restart on 11 December; these labels cannot be joined for the rolling F1 but remain valid training data. For subgroup metrics, the decision to aggregate low-volume entities into an \texttt{other} bucket (decision 6) kept Grafana dashboards readable while the dedicated Prometheus alert \texttt{SubgroupDegradation} ensured high-volume routes still got individual scrutiny. In production, the first fully automatic promotion (v6) followed a live regression caught by monitoring on 11 December: v5 over-predicted \texttt{severe\_delay} on 29 February 2024 because it lacked the \texttt{DAY\_OF\_MONTH} feature; the ablation was not repeated after the grid changed the configuration; with the final configuration the CV shows the gain too (0.3869 against 0.3809). Restoring the feature improved on v5 (0.363 against 0.347 on the labelled live flights), although not yet on v4 (Section~\ref{sec:monitor}), and the new model (v6) was promoted automatically in 35 minutes. In retrospect, I would have introduced the re-evaluation logic earlier and would also evaluate every candidate on recent labelled live flights before promotion, not only on the fixed 2023 test set.
 
 \subsection{Tiago Carvalho}
 Most of the difficulty in the API came from the leaderboard being an
