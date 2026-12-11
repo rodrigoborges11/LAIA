@@ -493,7 +493,7 @@ pulled from DVC: the runner itself needs only Docker, and a run can be
 reproduced from its logged Git commit, DVC version and image.
 
 \textbf{Workflow chain.} Every change reaches \texttt{main} through a pull
-request with three approvals and green CI (lint, pre-commit, 203 tests, and
+request with three approvals and green CI (lint, pre-commit, 211 tests, and
 \texttt{promtool} tests of the alert rules). After the merge, GitHub Actions
 chains four workflows:
 \begin{enumerate}
@@ -529,11 +529,14 @@ longer in the future of the training data, so the gate would need the
 rolling evaluation window proposed in the conclusion before ingestion runs
 on its own. The same workflow enforces the 90-day
 retention of the monitoring tables: older rows are exported to Parquet,
-pushed to DVC, and only then deleted from PostgreSQL. By the submission it
-had only been run by hand in dry-run mode (on 10 December it counted 14\,000
-new labelled flights and changed nothing), because GitHub skipped its
-scheduled runs; no ingestion branch has been merged. Running it from VM1's
-own crontab, as was done for monitoring, would fix this.
+pushed to DVC, and only then deleted from PostgreSQL. GitHub skipped its
+scheduled runs until the evening of 11 December, when it ran for the first
+time on its own: it appended 38\,000 labelled live flights (13\,313\,415
+rows), pushed the new version to DVC and pushed a \texttt{data-ingest}
+branch. Actions cannot open pull requests in this repository, so the branch
+waits to be opened by hand, and it was not merged before the submission.
+Running it from VM1's own crontab, as was done for monitoring, would make
+it regular.
 
 \subsection{Experiment and Model Versioning}
 % Owner: Duarte
@@ -802,8 +805,10 @@ training can replace the production model only with one that is measurably
 better. It was tested with a simulated alert on 10 December: it saw the
 alert, found a training run from the same afternoon and stopped because of
 the 24-hour limit, as designed. It has not yet retrained from a real alert:
-when \texttt{PerformanceDegradation} fired on 11 December, v6 had been
-trained that morning, so the same limit held it back.
+its only scheduled run on 11 December (09:18 UTC) found no alert firing,
+because the monitoring was stale at the time, and GitHub skipped the later
+runs. Had it seen \texttt{PerformanceDegradation}, the 24-hour limit would
+have held it back anyway, since v6 was trained that morning.
 
 GitHub runs scheduled workflows on a best-effort basis: between 9 and
 11~December the hourly monitoring job ran only twice. \texttt{MonitoringStale}
