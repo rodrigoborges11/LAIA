@@ -160,13 +160,13 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Quarta 9**
 
 - [ ] Preparar slide + explicação da própria parte (3 min, estrutura de 5 bullets)
-- [ ] Ajudar o grupo a escrever o parágrafo "reflexões e desafios" (capítulo 5)
+- [x] Ajudar o grupo a escrever o parágrafo "reflexões e desafios" (capítulo 5) (11 Dez, #56/#58)
 
 ### B · Duarte – Quality gate, métricas por subgrupo, storage de labels
 
 **Sábado 5**
 
-- [ ] Adicionar `accuracy` como métrica no treino (a par do macro-F1, F1 por classe, matriz de confusão) · útil para o leaderboard que também mostra accuracy
+- [x] Adicionar `accuracy` como métrica no treino (a par do macro-F1, F1 por classe, matriz de confusão) · útil para o leaderboard que também mostra accuracy (feito: `test_accuracy` registado nas runs finais; v6 0,579)
 - [x] Preparar o **quality gate** `[fb]`: script `src/monitoring/quality_gate.py` que recebe `run_id` e devolve (**nomes de métricas revistos 6 dez** para os que o Alex loga com `--eval-test`):
   - `test_macro_f1 > 0,35` (mínimo absoluto, acima da referência 0,29; teste jul-dez 2023 avaliado uma vez antes do retreino final)
   - `test_macro_f1 > current_production_test_macro_f1 - 0,01` (não piora mais de 1 ponto no mesmo test set)
@@ -188,13 +188,13 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Terça 8**
 
-- [ ] Documentar a estratégia de promoção no capítulo 3 do relatório (gate automático staging + gate manual production; log com todas as promoções); escrever secção "Experiment & Model Versioning"
+- [x] Documentar a estratégia de promoção no capítulo 3 do relatório (gate automático staging + gate manual production; log com todas as promoções); escrever secção "Experiment & Model Versioning" (11 Dez, #58)
 - [ ] Preparar demo: MLflow UI com runs, métricas por subgrupo, aliases e histórico de promoções
 
 **Quarta 9**
 
-- [ ] Ajudar o Rodrigo no capítulo 4 "Monitoring and drift detection approach": parte do rolling macro-F1 + subgrupo
-- [ ] Rever os capítulos dos colegas
+- [x] Ajudar o Rodrigo no capítulo 4 "Monitoring and drift detection approach": parte do rolling macro-F1 + subgrupo (11 Dez, #58)
+- [x] Rever os capítulos dos colegas (11 Dez: reviews dos #54–#58)
 
 ### C · Tiago – `/labels`, sandbox vs live, formato do leaderboard
 
@@ -226,12 +226,12 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 
 **Terça 8**
 
-- [ ] Escrever a secção "Inference API" dentro do capítulo 3 do relatório (schemas, validação, handling do sandbox, formato do leaderboard, robustez do `/labels`)
+- [x] Escrever a secção "Inference API" dentro do capítulo 3 do relatório (schemas, validação, handling do sandbox, formato do leaderboard, robustez do `/labels`) (11 Dez, #55)
 - [x] Preparar demo: `curl` manual à API com sample real e mostrar a resposta no formato correto — `scripts/demo_api.sh` (health, voo real, nulos/valores nunca vistos, 422, `/labels`, `/metrics`), com `mode="demo"` para não se misturar com o live
 
 **Quarta 9**
 
-- [ ] Rever os capítulos dos colegas
+- [x] Rever os capítulos dos colegas (11 Dez: reviews dos #54–#58)
 - [ ] Preparar slide + explicação da própria parte
 
 ### D · Rodrigo – CI refactor, staging deployed, monitorização, drift, DVC no CI/CD
@@ -300,14 +300,14 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 - [x] **DVC integrado no CI/CD + retenção** `[enunciado 6A-bónus]` (10 Dez: `dvc_ingest.yml` + `src/monitoring/ingest.py` escritos; testados em SQLite e num Postgres 16 descartável, incluindo a retenção e o `DELETE`, e com os 13,3 M de voos reais (~6 s, ~3,5 GB de RAM); 1.ª run na VM1 às 17:46 com `dry_run`: 14 000 voos live com atraso real no Postgres (até 27 fev 2024), todos novos, o parquet passaria a 13 289 415 linhas; nada alterado; o `GITHUB_TOKEN` não pode abrir PRs neste repo, por isso o resumo da run deixa o link): workflow `dvc_ingest.yml` agendado que puxa os labels novos do `/labels` endpoint (Postgres), filtra `mode='live'`, acrescenta ao `data/processed/flights.parquet`, faz `dvc add` + `dvc push` para o remote da VM1, e abre PR automático com o `.dvc` atualizado. Fecha o loop dados → treino → dados. **Retenção (decisão 11)**: no mesmo workflow, exportar linhas com `received_at < now() - 90 days` para `data/monitoring/{predictions,labels}_YYYY-MM.parquet` via DVC antes de truncar; para o projeto de 1 mês o caminho nunca dispara, mas fica demonstrado e documentado no relatório.
 - [x] **Rounds de 2024+** `[enunciado]` (10 Dez: `tests/monitoring/test_rounds.py` com a referência e as regras reais: um mês igual ao treino dá PSI < 0,002, uma companhia nova a 30 % dá PSI 2,5 (> 0,25, `InputDrift`), mais atrasos dão PSI das labels 0,30 (`LabelShift`); os alertas que o CT vigia existem nas regras; o CT lança o Train com `final`, porque sem ele o modelo registado só vê 2022): confirmar que o pipeline de drift + CT reage a dados de meses futuros sem intervenção manual; registar no capítulo 4 do relatório que isto é o mecanismo para rounds
 - [x] **Verificar reprodutibilidade:** num clone limpo da `main`, seguir o README e chegar a um modelo treinado e a uma API a responder (10 Dez: clone limpo → `dvc pull` → amostras (o `ci_sample.csv` sai igual ao do git) → 188 testes → treino no `dev_sample` com MLflow local (macro-F1 0,376) → alias → `download_model.py` → API `Pipeline` a classificar. README reescrito com estes passos; corrigido: faltava o `--extra dev` no `uv sync` (sem ele não há `pytest`), não havia passos de treino nem de API, `cd` para uma pasta errada; `.python-version` com 3.12 (o `uv` escolhia o 3.14 do sistema). O download público do BTS não deu daqui: o site corta a ligação a esta rede)
-- [ ] Escrever o **capítulo 3 "MLOps pipeline design and implementation"** do relatório: CI/CD, imagens, staging, promoção, DVC
-- [ ] Escrever o **capítulo 4 "Monitoring and drift detection approach"** do relatório: Prometheus+Grafana, PSI/Chi², alertas, subgrupo, CT
+- [x] Escrever o **capítulo 3 "MLOps pipeline design and implementation"** do relatório: CI/CD, imagens, staging, promoção, DVC (11 Dez, #54)
+- [x] Escrever o **capítulo 4 "Monitoring and drift detection approach"** do relatório: Prometheus+Grafana, PSI/Chi², alertas, subgrupo, CT (11 Dez, #54; rolling F1 e subgrupos do Duarte no #58)
 
 ### Transversais (todos, quinta 10)
 
 - [X] **Skeleton LaTeX no repo criado em sábado/domingo** (decisão 7 ajustada 6 dez): `report/main.tex` com template IEEE e 5 secções pré-criadas com dono e `\todo{...}`; fluxo é Git (PR por secção) e Rodrigo compila no seu Overleaf pessoal e distribui o PDF
-- [ ] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas)
-- [ ] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos)
+- [x] **Capítulo 5 "Discussion of results and reflections on challenges faced"** (1 parágrafo por pessoa, max 2 páginas) (11 Dez: os 4 parágrafos, #54/#55/#56/#58)
+- [x] **Abstract + introdução + conclusão** (Rodrigo monta a partir dos capítulos de todos) (11 Dez, #54)
 - [ ] **Auto e peer-assessment:** cada um escreve o seu relatório individual de contribuição e preenche a matriz de peer-assessment
 - [ ] **Slides + demo final (quinta tarde):**
   - Abertura (30 s): problema e arquitetura (Rodrigo)
