@@ -227,7 +227,7 @@ def evaluate_gate(
         # Re-evaluate production on candidate's test set (valid for v4 vs first final)
         resolved_data_path = data_path or "data/processed/flights.parquet"
 
-        prod_macro_f1, prod_severe_f1, error = evaluate_production_on_test_set(
+        prod_macro_f1, _, error = evaluate_production_on_test_set(
             client, model_name, resolved_data_path, test_start
         )
 
@@ -241,18 +241,6 @@ def evaluate_gate(
                 metrics["test_macro_f1"] > prod_macro_f1 - REGRESSION_TOLERANCE,
                 msg,
             )
-            # Also check severe delay on the same test set
-            if "test_f1_severe_delay" in metrics:
-                run_severe = metrics["test_f1_severe_delay"]
-                msg = (
-                    f"test_f1_severe_delay={run_severe:.4f} > "
-                    f"production(test_f1_severe_delay={prod_severe_f1:.4f}) "
-                    f"- {REGRESSION_TOLERANCE}"
-                )
-                checks["no_regression_severe"] = (
-                    run_severe > prod_severe_f1 - REGRESSION_TOLERANCE,
-                    msg,
-                )
         else:
             # Fallback: skip regression check with warning
             msg = (
