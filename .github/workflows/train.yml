@@ -96,6 +96,7 @@ jobs:
             -e PYTHONPATH=/repo/src \
             --network host \
             -e MLFLOW_TRACKING_URI="$MLFLOW_TRACKING_URI" \
+            -e DATA_PATH="$DATA_PATH" \
             --entrypoint python \
             "$TRAINING_IMAGE" \
             -m monitoring.quality_gate "${{ steps.train.outputs.run_id }}" --promote
