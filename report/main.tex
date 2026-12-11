@@ -302,11 +302,12 @@ did not. With the current configuration, adding it back gives 0.363 live
 ablation was never repeated after the grid changed the configuration; with
 the new configuration the CV mean rises from 0.3809 to 0.3869, a gain of
 0.0060, above the margin and more than twice the 0.0025 measured on
-7~December. The feature
-returned on 11~December. The choice was made on the live flights, with the
-test set only as a reference: the variant with the best test score (0.395,
-square-root class weights) was 0.033 worse live. The lesson is that an
-ablation has to be repeated when the configuration changes.
+7~December. The feature returned on 11~December because of this CV result,
+by the same rule that had removed it: the live flights were used to find the
+problem and to see which classes the models predicted, not to choose the
+model. None of the other variants was adopted, since none had gone through
+the CV. The lesson is that an ablation has to be repeated when the
+configuration changes.
 
 \emph{Hyperparameters.} A small grid (no Optuna, for lack of time) on the
 development sample: \texttt{num\_leaves} $\in \{31, 63\}$,
@@ -597,7 +598,10 @@ data, skipping duplicates, pushes the new version to DVC and opens a branch
 for review. Merging it is what triggers a retraining, so a human decides
 when 2024 data reaches a model. The same workflow enforces the 90-day
 retention of the monitoring tables: older rows are exported to Parquet,
-pushed to DVC, and only then deleted from PostgreSQL.
+pushed to DVC, and only then deleted from PostgreSQL. By the submission it
+had only been run by hand in dry-run mode (on 10 December it counted 14\,000
+new labelled flights and changed nothing), because GitHub skipped its
+scheduled runs; no ingestion branch has been merged.
 
 \subsection{Experiment and Model Versioning}
 % Owner: Duarte
@@ -848,7 +852,9 @@ Prometheus; if a drift or performance alert is active and no training ran in
 the last 24~h, it starts a final training run. The new model goes through
 the same gate, contract tests and promotion rule as any other, so continuous
 training can replace the production model only with one that is measurably
-better.
+better. It was tested with a simulated alert on 10 December: it saw the
+alert, found a training run from the same afternoon and stopped because of
+the 24-hour limit, as designed. It has not yet retrained from a real alert.
 
 GitHub runs scheduled workflows on a best-effort basis: between 9 and
 11~December the hourly monitoring job ran only twice. \texttt{MonitoringStale}
@@ -876,10 +882,11 @@ configuration of the time and was not repeated after the hyperparameter
 grid changed it; with the final configuration the cross-validation shows
 the gain too (0.3869 against 0.3809).
 
-Restoring the feature gave a test macro-F1 of 0.3886 and a live macro-F1
-of 0.363 (v5: 0.347). The variant with the best test score (square-root
-class weights, 0.395) was 0.033 worse live, so the choice was made on live
-data. The fix was a one-line change. Its merge trained, gated, tested,
+The live flights served to find the cause and to see which classes each
+model predicted; the decision itself followed the group's CV rule: with the
+day of the month the CV mean is 0.3869 against 0.3809, a gain above the
+0.005 margin. The restored feature also gives a test macro-F1 of 0.3886. The
+fix was a one-line change. Its merge trained, gated, tested,
 promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
