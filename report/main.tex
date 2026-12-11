@@ -429,18 +429,22 @@ data. The fix was a one-line change. Its merge trained, gated, tested,
 promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
-After the promotion we compared v6 with v4, the model trained on 2022 only,
-on every 2024 day with labels: the three live days and the sandbox flights
-of 31~January. v6 beats v5 on three of the four days, but not v4
-(average macro-F1 0.324 against 0.346): with the balanced class weights it
-still predicts severe delays too often on calm days (26\,\% of the sandbox
-flights, against 2.5\,\% in reality, and 6\,\% for v4). We did not roll back
-to v4. The difference rests on four days, most of it on one day of 1\,000
-flights, while on the 3.5~million flights of the 2023 test set v6 is ahead
-(0.389 against 0.380). A rollback on that evidence would have overridden
-the gate and the promotion rule that the team fixed in advance, on the day
-of the submission. It is recorded as a known limitation instead, and as the
-reason for the shadow stage below.
+After the promotion we compared v6 with v4 on every 2024 day that had
+labels: three live days and one sandbox day (31~January, 1\,000 flights).
+v6 was better than v5 on three of the four days, but it was not better than
+v4: the average macro-F1 was 0.324 for v6 and 0.346 for v4. The reason is
+that v6 still predicts too many severe delays on calm days: 26\,\% of the
+sandbox flights, when only 2.5\,\% were severe (v4: 6\,\%). The only place
+where v6 beats v4 is the 2023 test set (0.389 against 0.380), and that
+comparison favours v6, because the v6 model scored on the test had seen
+January--June 2023 and v4 had seen only 2022.
+
+We kept v6 and did not roll back to v4, for three reasons. The evidence is
+four days, and most of the difference comes from one day of 1\,000
+flights. A rollback would have gone against the gate and the promotion rule
+the team had fixed in advance. And it would have been done on the day of
+the submission, without the labels of the next day. We record it as a known
+limitation and as the reason for the shadow stage proposed below.
 
 \begin{figure}[htbp]
 \centering
