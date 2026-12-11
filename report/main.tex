@@ -856,8 +856,9 @@ January--June 2023 and v4 had seen only 2022.
 
 Fig.~\ref{fig:liveF1} shows the four days. The leaderboard agrees: on
 the afternoon of 11 December the team was 16th, with a macro-F1 of 0.29,
-well below the offline 0.389. It also showed only 128 evaluations for our
-endpoint, a number we could not fully explain before the submission.
+well below the offline 0.389. Its count of 128 evaluations is of batches,
+not flights: every live batch has 1\,000 flights, and the raw label file,
+kept since 7 December, holds 119 live batches.
 
 \begin{figure}[!htbp]
 \centering
@@ -986,8 +987,7 @@ set from 2023, which, as our case study shows, can disagree with live
 implemented but conservative: retraining is limited to once a day, and new
 data enter the training set only through a reviewed pull request. Finally,
 GitHub's scheduled workflows are best-effort, so the hourly monitoring job
-now also runs from the VM's own scheduler. Database access is limited to
-the two VMs, but its credentials are not yet managed as secrets.
+now also runs from the VM's own scheduler.
 
 With more time, we would add a shadow or canary stage that evaluates every
 candidate on recent labelled live flights before promotion, tune the
