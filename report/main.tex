@@ -40,9 +40,9 @@
   \IEEEauthorblockA{DEI, University of Coimbra\\
                     \todo{email}}
   \and
-  \IEEEauthorblockN{Duarte \todo{last name}}
+  \IEEEauthorblockN{Duarte Pereira}
   \IEEEauthorblockA{DEI, University of Coimbra\\
-                    \todo{email}}
+                    duarte.pereira@student.uc.pt}
   \and
   \IEEEauthorblockN{Tiago Carvalho}
   \IEEEauthorblockA{DEI, University of Coimbra\\
@@ -215,7 +215,7 @@ over HTTP against the deployed staging container
 
 \subsection{Experiment and Model Versioning}
 % Owner: Duarte
-The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs with full traceability: code version (Git commit SHA), data version (DVC commit), hyperparameters, metrics, and the serialized pipeline artefact. Three key conventions ensure reproducibility:
+The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs with full traceability: code version (Git commit SHA), data version (DVC commit), hyperparameters, metrics, and the serialized pipeline artefact \cite{mlflow}. Three key conventions ensure reproducibility:
 
 \begin{itemize}
     \item \textbf{Naming:} Registered model \texttt{flight-delay-classifier}; experiment \texttt{flight-delay-severity}; runs tagged with \texttt{git\_commit}, \texttt{dvc\_version}, \texttt{triggered\_by}, \texttt{split.val\_start}, \texttt{split.test\_start}.
@@ -228,7 +228,7 @@ The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs 
         \item All five CV folds \texttt{> 0.32} (temporal stability)
     \end{enumerate}
     Only if all checks pass is the model version assigned the \texttt{staging} alias.
-    \item \textbf{Promotion to production:} Automatic if (a) staging contract tests pass (latency < 100 ms/flight, three classes present, no 5xx), (b) \texttt{test\_macro\_f1\_staging > test\_macro\_f1\_production + 0.005} on the same test set. Otherwise the production model is kept; a manual \texttt{force} promotion is possible (recorded in the run summary). The first final model (v5) reached \texttt{staging} via the gate but the automatic promotion failed with "no metric in common" (the previous production model only had \texttt{macro\_f1} from the validation set), so it was promoted manually with \texttt{force}. The v6 promotion was fully automatic, completing the merge-to-production cycle in 35 minutes.
+    \item \textbf{Promotion to production:} Automatic if (a) staging contract tests pass (latency < 100 ms/flight, three classes present, no 5xx), (b) \texttt{test\_macro\_f1\_staging > test\_macro\_f1\_production + 0.005}. Otherwise the production model is kept; a manual \texttt{force} promotion is possible (recorded in the run summary). The first final model (v5) reached \texttt{staging} via the gate but the automatic promotion failed with "no metric in common" (the previous production model only had \texttt{macro\_f1} from the validation set), so it was promoted manually with \texttt{force}. The v6 promotion was fully automatic, completing the merge-to-production cycle in 35 minutes.
 \end{itemize}
 
 This scheme guarantees that every final model version in the registry is tied to a specific Git commit, DVC data snapshot, and validated test-set metrics, enabling full auditability and rollback within a minute via the \texttt{rollback.yml} workflow.
@@ -279,7 +279,7 @@ Both metric families are computed from first principles on the joined prediction
 construção do modelo, o que correu bem, o que farias diferente.}
 
 \subsection{Duarte}
-Building the quality gate and the subgroup monitoring stack taught me that "correct" metrics are not enough — the evaluation must mirror exactly how the model will be judged in production. The initial gate compared \texttt{test\_macro\_f1} against the production model's validation \texttt{macro\_f1}, which worked for the first model but would have silently penalised every retrained model once continuous training expanded the test set with harder 2024 months. Fixing this required re-evaluating the production model on the candidate's test set — a change that only surfaced because we instrumented the gate to log both the raw comparison and the re-evaluation path. This re-evaluation is only needed when production predates the expanded test set (the transition from v4, trained on 2022 only, to the first final model); when both models have \texttt{test\_macro\_f1} (the continuous-training case), the gate compares them directly, because re-evaluation would be in-sample.
+The initial quality gate compared the candidate's \texttt{test\_macro\_f1} with the production model's validation \texttt{macro\_f1}, two different periods. Fixing this for the transition from v4 (trained on 2022 only) to the first final model required re-evaluating the production model on the candidate's test set; when both models have \texttt{test\_macro\_f1} (the continuous-training case), the gate compares them directly, because re-evaluation would be in-sample.
 
 The label storage design — dual write to PostgreSQL (structured, queryable) and JSONL (immutable raw copy) — proved essential when the \texttt{/labels} endpoint received orphan labels after a serving restart on 11 December; these labels cannot be joined for the rolling F1 but remain valid training data. For subgroup metrics, the decision to aggregate low-volume entities into an \texttt{other} bucket (decision 6) kept Grafana dashboards readable while the dedicated Prometheus alert \texttt{SubgroupDegradation} ensured high-volume routes still got individual scrutiny. In production, the first fully automatic promotion (v6) followed a live regression caught by monitoring on 11 December: v5 over-predicted \texttt{severe\_delay} on 29 February 2024 because it lacked the \texttt{DAY\_OF\_MONTH} feature; the ablation was not repeated after the grid changed the configuration; with the final configuration the CV shows the gain too (0.3869 against 0.3809). Restoring the feature is expected to fix the live macro-F1 (0.363 against 0.347 on the labelled live flights) and the new model (v6) was promoted automatically in 35 minutes. In retrospect, I would have introduced the re-evaluation logic earlier and would also evaluate every candidate on recent labelled live flights before promotion, not only on the fixed 2023 test set.
 
