@@ -74,8 +74,9 @@ the rolling macro-F1 overall and per subgroup, and input and label drift;
 alerts can trigger retraining. The production model reaches a test
 macro-F1 of 0.389 against 0.292 for the majority-class baseline. Live
 monitoring caught a regression that offline evaluation had missed; it was
-diagnosed on the labelled live flights, fixed, and the corrected model
-was promoted with no manual step.
+diagnosed on the labelled live flights, and the corrected model was
+promoted with no manual step. It recovered most of the loss, although on
+live data it is still below the earlier model trained on 2022 only.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -180,8 +181,9 @@ The split is temporal: training on 2022, validation on January--June 2023 and
 test on July--December 2023. The evaluation scores flights from later years,
 so validation must also be ``in the future'' of the training data; a random
 split would mix neighbouring days and give optimistic results. The test set is
-used once, to score the final model, and never to choose models or
-hyperparameters (Section~\ref{sec:final}).
+never used to choose features or hyperparameters: it scores each final
+model once, and only the quality gate and the promotion rule use that score,
+to compare final models (Section~\ref{sec:final}).
 
 \begin{table}[t]
 \centering
@@ -221,7 +223,7 @@ dropped after an ablation and brought back on 11~December
 \texttt{scripts/prepare\_data.py} builds the filtered Parquet file and
 \texttt{scripts/make\_samples.py} two samples, both with seed 42: a CI sample
 of 1\,200 flights stratified by month and class, committed to the
-repository because the GitHub runners cannot reach the VMs, and a 1\,\%
+repository because the GitHub-hosted runners cannot reach the VMs, and a 1\,\%
 development sample of 132\,758 flights, stratified by month and class, for
 fast experiments. The raw files, the full dataset and the development sample
 are versioned with DVC, with the remote on the training VM, and every MLflow
@@ -474,9 +476,10 @@ new training run.}
 
 \textbf{One artefact, two images.} The model is a single scikit-learn
 \texttt{Pipeline} (feature engineering and LightGBM) serialised by MLflow, so
-training and serving cannot apply different transformations. Two Docker
+training and serving cannot apply different transformations. Two base Docker
 images are built on GitHub-hosted runners and pushed to GHCR: a training
-image (\texttt{laia-training}) and a serving image (\texttt{laia-serving}).
+image (\texttt{laia-training}) and a serving image (\texttt{laia-serving});
+the model is added to the serving image later, on VM1 (Build, below).
 Every training run executes \emph{inside} the training image, with the data
 pulled from DVC: the runner itself needs only Docker, and a run can be
 reproduced from its logged Git commit, DVC version and image.
@@ -674,7 +677,7 @@ quality (rolling and per subgroup) and drift.
 % Owner: Duarte
 The assignment asks to catch a drop in quality that affects only some
 airlines or airports, even when the overall number looks fine
-(Section~3C). The hourly job (\texttt{monitoring/compute\_rolling\_f1.py})
+(Section~\ref{sec:final}, Table~\ref{tab:subgroups}). The hourly job (\texttt{monitoring/compute\_rolling\_f1.py})
 joins the live predictions with their labels on
 \texttt{(request\_id, flight\_index)}, ignores sandbox traffic, and computes
 two things.
@@ -777,7 +780,9 @@ the same gate, contract tests and promotion rule as any other, so continuous
 training can replace the production model only with one that is measurably
 better. It was tested with a simulated alert on 10 December: it saw the
 alert, found a training run from the same afternoon and stopped because of
-the 24-hour limit, as designed. It has not yet retrained from a real alert.
+the 24-hour limit, as designed. It has not yet retrained from a real alert:
+when \texttt{PerformanceDegradation} fired on 11 December, v6 had been
+trained that morning, so the same limit held it back.
 
 GitHub runs scheduled workflows on a best-effort basis: between 9 and
 11~December the hourly monitoring job ran only twice. \texttt{MonitoringStale}
@@ -908,9 +913,9 @@ to 10~December because the container user had no name, which DVC and MLflow
 need.
 The lesson I take is that the pipeline and the monitoring need watching as
 much as the model: the hourly monitoring job also stopped without notice,
-and only an alert on stale metrics revealed it. With more time I would
-evaluate every candidate on recent live flights before promotion, not only
-on the 2023 test set.
+and only an alert on stale metrics revealed it. With more time I would have
+run the monitoring from the VM's own scheduler from the start and set up
+email for the alerts.
 
 % --- 6. Conclusion (ownership: Rodrigo) -----------------------
 \section{Conclusion}
@@ -920,7 +925,8 @@ which a merge is enough to train, validate, test, promote and deploy a new
 model. The production model reaches a test macro-F1 of 0.389, against
 0.292 for the majority-class baseline. In operation, the monitoring caught
 a regression that the offline checks had missed, and the fix reached
-production in 35~minutes with no manual step.
+production in 35~minutes with no manual step; it recovered most of the
+loss, but on live data it is still below the model trained on 2022 only.
 
 The main limitations are known. The predictive ceiling, around 0.39
 macro-F1 in every variant we tried, comes from the information available
