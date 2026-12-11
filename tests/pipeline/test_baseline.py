@@ -105,13 +105,13 @@ def test_holidays_adds_one_feature_and_keeps_api_input(tmp_path):
 
 def test_training_defaults_follow_the_ablation_and_the_grid():
     args = parse_args([])
-    assert args.drop == ["DAY_OF_MONTH"]  # ablation of 7 Dec
+    # Out on 7 Dec, back on 11 Dec: live 2024 flights (docs/dados.md)
+    assert args.drop == []
     assert (args.num_leaves, args.learning_rate, args.n_estimators) == (63, 0.1, 500)
 
 
-def test_drop_adds_to_day_of_month_instead_of_replacing_it():
-    # Review of PR #33: --drop DISTANCE alone used to bring DAY_OF_MONTH back.
-    assert parse_args(["--drop", "DISTANCE"]).drop == ["DAY_OF_MONTH", "DISTANCE"]
+def test_drop_still_removes_day_of_month_for_ablations():
+    assert parse_args(["--drop", "DISTANCE"]).drop == ["DISTANCE"]
     assert parse_args(["--drop", "DAY_OF_MONTH"]).drop == ["DAY_OF_MONTH"]
 
 
@@ -145,7 +145,6 @@ def test_final_scores_the_test_once_and_registers_the_model_trained_on_all(
     train, val, test = temporal_split(df)
     pipe = build_pipeline(
         "lightgbm",
-        drop=["DAY_OF_MONTH"],
         n_estimators=20,
         learning_rate=0.1,
         num_leaves=63,
