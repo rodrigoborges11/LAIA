@@ -75,8 +75,8 @@ alerts can trigger retraining. The production model reaches a test
 macro-F1 of 0.389 against 0.292 for the majority-class baseline. Live
 monitoring caught a regression that offline evaluation had missed; it was
 diagnosed on the labelled live flights, and the corrected model was
-promoted with no manual step. It recovered most of the loss, although on
-live data it is still below the earlier model trained on 2022 only.
+promoted with no manual step. It recovered most of the loss; on the live
+days it is level with the earlier model trained on 2022 only.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -176,8 +176,9 @@ identifier with little information of its own.
 The classes are imbalanced (Table~\ref{tab:data}): always predicting
 \texttt{on\_time} gives 79\,\% accuracy but a macro-F1 of only 0.29. This is
 why the model uses class weights and why macro-F1 is the main metric. The
-shares are almost the same in 2022 and 2023, so the temporal split does not
-change the target distribution much.
+yearly shares are almost the same in 2022 and 2023; between the two halves
+of 2023 the severe share moves from 7.4\,\% to 6.3\,\%, a seasonal change
+that the temporal split keeps on purpose.
 
 The split is temporal: training on 2022, validation on January--June 2023 and
 test on July--December 2023. The evaluation scores flights from later years,
@@ -197,8 +198,8 @@ to compare final models (Section~\ref{sec:final}).
 Split & Flights & on\_time & moderate & severe \\
 \midrule
 Train (2022) & 6\,532\,012 & 78.9\,\% & 14.1\,\% & 7.0\,\% \\
-Val.\ (Jan--Jun 2023) & 3\,279\,959 & \multirow{2}{*}{79.4\,\%} & \multirow{2}{*}{13.7\,\%} & \multirow{2}{*}{6.9\,\%} \\
-Test (Jul--Dec 2023) & 3\,463\,444 & & & \\
+Val.\ (Jan--Jun 2023) & 3\,279\,959 & 77.8\,\% & 14.8\,\% & 7.4\,\% \\
+Test (Jul--Dec 2023) & 3\,463\,444 & 81.0\,\% & 12.7\,\% & 6.3\,\% \\
 \midrule
 Total & 13\,275\,415 & 79.2\,\% & 13.9\,\% & 6.9\,\% \\
 \bottomrule
@@ -254,7 +255,11 @@ records. And it is fast on CPU: with 31 leaves and 300 trees it trains on the
 6.5 million flights of 2022 in about 40\,s. The classifier uses \texttt{class\_weight="balanced"}, which gives
 the rare classes more weight without duplicating or removing data, in line
 with the macro-F1. A \texttt{DummyClassifier} that always predicts the most
-frequent class, inside the same pipeline, is the reference.
+frequent class, inside the same pipeline, is the reference. No other model
+family was tested, which we should have done: a logistic regression and
+another boosting library (XGBoost or CatBoost) under the same temporal CV
+would show whether the ceiling of about 0.39 comes from the features, as we
+believe, or also from the choice of model.
 
 \subsection{Temporal Cross-Validation}
 With a single validation window the differences between configurations did
@@ -391,7 +396,8 @@ without weights scored 0.322 on the test set. For the macro-F1, these false alar
 \centering
 \includegraphics[width=0.85\columnwidth]{figures/confusion_matrix_v6.png}
 \caption{Confusion matrix of the final model on the test set (Jul--Dec
-2023, 3.46 million flights), MLflow run \texttt{4192c35d}}
+2023, 3.46 million flights), MLflow run \texttt{4192c35d}; percentages are
+per true class (row).}
 \label{fig:confusion}
 \end{figure}
 
@@ -518,7 +524,10 @@ versioned with DVC, with the remote on VM1. A daily workflow
 (\texttt{dvc\_ingest.yml}) appends the labelled live flights to the training
 data, skipping duplicates, pushes the new version to DVC and opens a branch
 for review. Merging it is what triggers a retraining, so a human decides
-when 2024 data reaches a model. The same workflow enforces the 90-day
+when 2024 data reaches a model. Once it does, the 2023 test set is no
+longer in the future of the training data, so the gate would need the
+rolling evaluation window proposed in the conclusion before ingestion runs
+on its own. The same workflow enforces the 90-day
 retention of the monitoring tables: older rows are exported to Parquet,
 pushed to DVC, and only then deleted from PostgreSQL. By the submission it
 had only been run by hand in dry-run mode (on 10 December it counted 14\,000
@@ -648,7 +657,8 @@ and the storage (against SQLite).
 \caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
 and 6~h with the offline score of the production model (left), and the
 24-hour macro-F1 per carrier (middle) and per origin airport (right).
-Dashboard titles are in Portuguese, the team's working language.}
+Dashboard titles here and in Figs.~\ref{fig:drift} and~\ref{fig:grafana}
+are in Portuguese, the team's working language.}
 \label{fig:quality}
 \end{figure*}
 
@@ -759,8 +769,9 @@ alerts firing, the other six inactive.}
 \label{fig:alerts}
 \end{figure}
 The quality and drift rules only count while their input files are less
-than 2~h old; a separate \texttt{MonitoringStale} alert fires when the
-hourly job stops, so a broken pipeline cannot hide behind silent alerts.
+than 2~h old, so old numbers never raise them; a separate
+\texttt{MonitoringStale} alert fires once the files are 3~h old, that is,
+when the hourly job has missed two runs, so a broken pipeline cannot hide behind silent alerts.
 
 \begin{table}[htbp]
 \caption{Alert rules}
@@ -832,17 +843,24 @@ the first fully automatic promotion of a final model.
 After the promotion we compared v6 with v4 on every 2024 day that had
 labels: three live days and one sandbox day (31~January, 1\,000 flights).
 v6 was better than v5 on three of the four days, but it was not better than
-v4: the average macro-F1 was 0.324 for v6 and 0.346 for v4. The reason is
-that v6 still predicts too many severe delays on calm days: 26\,\% of the
-sandbox flights, when only 2.5\,\% were severe (v4: 6\,\%). The only place
+v4: the average macro-F1 was 0.324 for v6 and 0.346 for v4. On the three
+live days alone the gap is only 0.004 (0.352
+against 0.356); most of it comes from the sandbox day, where v6 still
+predicts too many severe delays: 26\,\% of the flights, when only
+2.5\,\% were severe (v4: 6\,\%). The balanced class weights train the
+model as if the three classes were equally frequent, so on a calm day the
+uncertain flights tip towards \texttt{severe\_delay}. The only place
 where v6 beats v4 is the 2023 test set (0.389 against 0.380), and that
 comparison favours v6, because the v6 model scored on the test had seen
 January--June 2023 and v4 had seen only 2022.
 
 Fig.~\ref{fig:liveF1} shows the four days. The leaderboard agrees: on
 the afternoon of 11 December the team was 16th, with a macro-F1 of 0.29,
-well below the offline 0.389. It also showed only 128 evaluations for our
-endpoint, a number we could not fully explain before the submission.
+well below the offline 0.389. Its count of 128 evaluations is of batches,
+not flights: every live batch has 1\,000 flights, and the raw label file,
+kept since 7 December, holds 119 live batches. The count is low because
+the team only registered on 7 December, after moving the API off port 8000,
+which the course VMs block, while live scoring had started on 28 November.
 
 \begin{figure}[!htbp]
 \centering
@@ -852,8 +870,9 @@ day (the sandbox day has 1\,000 flights, the live days 8\,000 to 15\,500).}
 \label{fig:liveF1}
 \end{figure}
 
-We kept v6 and did not roll back to v4, for three reasons. The evidence is
-four days, and most of the difference comes from one day of 1\,000
+We kept v6 and did not roll back to v4, for three reasons. On real live
+traffic the two are level (0.004 apart, less than the day-to-day spread),
+and the larger gap comes from one sandbox day of 1\,000 repeated
 flights. A rollback would have gone against the gate and the promotion rule
 the team had fixed in advance. And it would have been done on the day of
 the submission, without the labels of the next day. We record it as a known
@@ -939,10 +958,29 @@ model. The production model reaches a test macro-F1 of 0.389, against
 0.292 for the majority-class baseline. In operation, the monitoring caught
 a regression that the offline checks had missed, and the fix reached
 production in 35~minutes with no manual step; it recovered most of the
-loss, but on live data it is still below the model trained on 2022 only.
+loss, and on the live days it is level with the model trained on 2022 only.
+Table~\ref{tab:ops} gathers the operational numbers measured on the real
+system.
+
+\begin{table}[!htbp]
+\caption{Operational numbers measured on the deployed system}
+\label{tab:ops}
+\centering
+\small
+\begin{tabular}{@{}lr@{}}
+\toprule
+Measure & Value \\
+\midrule
+Training on 6.5\,M flights (31 leaves, 300 trees) & 40\,s \\
+Merge to production, no manual step (v6) & 35\,min \\
+Rollback to the previous model (tested) & 63\,s \\
+\texttt{/classify} with PostgreSQL down (5 $\times$ 1\,000 flights) & 0.06\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 The main limitations are known. The predictive ceiling, around 0.39
-macro-F1 in every variant we tried, comes from the information available
+macro-F1 in every variant we tried, most likely comes from the information available
 before departure: there is no weather and no propagation of delays along
 an aircraft's rotation. The quality gate and the promotion rule use a test
 set from 2023, which, as our case study shows, can disagree with live
@@ -951,14 +989,13 @@ set from 2023, which, as our case study shows, can disagree with live
 implemented but conservative: retraining is limited to once a day, and new
 data enter the training set only through a reviewed pull request. Finally,
 GitHub's scheduled workflows are best-effort, so the hourly monitoring job
-now also runs from the VM's own scheduler. The PostgreSQL password is
-still the default one; access is limited to the two VMs, and moving it to a
-secret is the next step.
+now also runs from the VM's own scheduler.
 
 With more time, we would add a shadow or canary stage that evaluates every
 candidate on recent labelled live flights before promotion, tune the
 decision threshold of \texttt{severe\_delay} (or calibrate the
-probabilities) to cut false alarms on calm days, add weather and
+probabilities) to cut false alarms on calm days, compare LightGBM with
+other model families under the same CV, add weather and
 delay-propagation features, and replace the fixed 2023 test set with a
 rolling evaluation window as live data accumulate.
 
