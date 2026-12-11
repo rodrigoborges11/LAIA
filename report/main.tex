@@ -34,7 +34,7 @@
 \begin{document}
 
 % --- Title + authors ------------------------------------------
-\title{An End-to-End MLOps Pipeline for Flight Arrival Delay\\Severity Classification}
+\title{An End-to-End MLOps Pipeline for Flight Arrival Delay Severity Classification}
 
 \author{
   \IEEEauthorblockN{Alexandre Rodrigues}
@@ -501,15 +501,16 @@ B6 & 0.335 & LGA & 0.335 \\
 \centering
 \caption{Macro-F1 and F1 per class}
 \label{tab:results}
-\small
-\begin{tabular}{@{}lccccc@{}}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llcccc@{}}
 \toprule
-Model & Data & Macro & on\_time & moder. & severe \\
+Model & Data & Macro & On time & Mod. & Sev. \\
 \midrule
-Most frequent class & val. & 0.292 & 0.875 & 0.000 & 0.000 \\
-LightGBM 31/300 & val. & 0.380 & 0.693 & 0.255 & 0.193 \\
-v5: 63/500, no day of month & test & 0.379 & 0.716 & 0.231 & 0.191 \\
-\textbf{v6: 63/500 (final)} & test & \textbf{0.389} & \textbf{0.735} & \textbf{0.234} & \textbf{0.197} \\
+Majority class & val. & 0.292 & 0.875 & 0.000 & 0.000 \\
+Baseline 31/300 & val. & 0.380 & 0.693 & 0.255 & 0.193 \\
+v5 (no day of month) & test & 0.379 & 0.716 & 0.231 & 0.191 \\
+\textbf{v6 (final)} & test & \textbf{0.389} & \textbf{0.735} & \textbf{0.234} & \textbf{0.197} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -888,22 +889,11 @@ production. Offline it tied the previous model (test macro-F1 0.3794 against
 41\,\% of the flights of 29~February 2024, against 6\,\% in reality; its
 live macro-F1 that day was 0.233.
 
-We exported the 38\,000 labelled live flights and scored thirteen variants of
-the model on them, each also evaluated on the Jul--Dec 2023 test set. Model
-size, regularisation, the 2023 data and the calendar features did not
-separate the failing models from the others; only the day-of-month feature,
-removed by an ablation on 7~December, did. Without it, the model could not
-attach a bad day in the training data to its date and spread it over every
-flight with the same month and weekday. The ablation had been run with the
-configuration of the time and was not repeated after the hyperparameter
-grid changed it; with the final configuration the cross-validation shows
-the gain too (0.3869 against 0.3809).
-
-The live flights served to find the cause and to see which classes each
-model predicted; the decision itself followed the group's CV rule: with the
-day of the month the CV mean is 0.3869 against 0.3809, a gain above the
-0.005 margin. The restored feature also gives a test macro-F1 of 0.3886. The
-fix was a one-line change. Its merge trained, gated, tested,
+Scoring thirteen variants on the 38\,000 labelled live flights pointed to
+the day of the month, removed on 7~December (Section~\ref{sec:selection}
+gives the analysis). The decision to bring it back followed the group's CV
+rule (0.3869 against 0.3809, above the 0.005 margin). The fix was a one-line
+change. Its merge trained, gated, tested,
 promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
@@ -937,8 +927,10 @@ limitation and as the reason for the shadow stage proposed below.
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\columnwidth]{figures/grafana_v5_2026-12-11_1126.png}
-\caption{Grafana on 11 December, with v5 in production: API health (top)
-and live predictions per class (bottom).}
+\caption{Grafana on 11 December, v5 in production: live flights classified
+per second, by predicted class. Before 07:00, on the flights of 29~February,
+a large part of the predictions are \texttt{severe\_delay} (blue); in the
+database the share was 41\,\%.}
 \label{fig:grafana}
 \end{figure}
 
