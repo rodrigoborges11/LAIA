@@ -89,6 +89,20 @@ Corre sozinha no merge (`monitoring.yml`). Grafana em `http://10.17.0.240:3000`
 (admin / secret `GRAFANA_ADMIN_PASSWORD`; cópia em `~/grafana_admin_password` na VM2). Prometheus e Alertmanager só em
 localhost: `ssh -L 9090:localhost:9090 -L 9093:localhost:9093 admin@10.17.0.240`.
 
+O GitHub corre os `schedule` quando pode: a 10–11 Dez o `rolling_f1.yml`
+horário correu 2 vezes em 24 h, as métricas ficaram paradas e só disparou o
+`MonitoringStale`. Por isso a VM2 corre os mesmos dois passos pelo seu próprio
+cron, aos :35 (o schedule do GitHub fica, aos :05):
+
+```bash
+mkdir -p ~/laia-cron && cp scripts/cron/rolling_f1.sh ~/laia-cron/
+(crontab -l 2>/dev/null; echo '35 * * * * $HOME/laia-cron/rolling_f1.sh >> $HOME/laia-cron/rolling_f1.log 2>&1') | crontab -
+tail ~/laia-cron/rolling_f1.log
+```
+
+Usa o checkout do runner (`~/actions-runner/_work/LAIA/LAIA`), a imagem de
+treino já na VM e o `MONITORING_DSN` lido do contentor `laia-serving`.
+
 ## Referência do drift
 
 `configs/drift_reference.json` é o perfil dos dados de treino (2022–2023)
