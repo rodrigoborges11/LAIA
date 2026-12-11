@@ -167,8 +167,9 @@ hour (\texttt{CRS\_DEP\_TIME // 100}), distance and scheduled elapsed time. In
 the first baseline the origin and the carrier were the most important features
 (19.2\,\% and 18.5\,\% of the total gain), followed by the departure hour (16\,\%)
 and the month (15\,\%), which is one more reason to monitor performance per
-carrier and per origin airport. The day of the month was dropped after an
-ablation (Section~\ref{sec:selection}).
+carrier and per origin airport. The day of the month is also computed; it was
+dropped after an ablation and brought back after the live evaluation
+(Section~\ref{sec:selection}).
 
 \subsection{Samples and Reproducibility}
 \texttt{scripts/prepare\_data.py} builds the filtered Parquet file and
@@ -228,12 +229,38 @@ across folds is about 0.01 and smaller differences are noise.
 
 \emph{Day of the month.} With 11.7\,\% of the gain, \texttt{DAY\_OF\_MONTH}
 looked like the model memorising dates of 2022 that will not repeat (winter
-storms, the operational crisis of December 2022). Without it the CV mean on
-the full data drops from 0.3810 to 0.3785, less than the margin, so it was
-removed. It is dropped in the training script and not in
-\texttt{add\_features}: the model in production at the time expected it, and
-removing it from the function would have broken that model at the next
-deployment.
+storms, the operational crisis of December 2022). With the configuration of
+the time (31 leaves, 0.05, 300 trees), removing it lowered the CV mean on the
+full data from 0.3810 to 0.3785, less than the margin, so on 7~December it was
+removed. It was dropped in the training script and not in
+\texttt{add\_features}, so the model in production, which expected it, kept
+working.
+
+The live traffic reversed this decision. The final model without the
+feature (v5) predicted \texttt{severe\_delay} for 41\,\% of the flights of
+29~February 2024, when 6\,\% were severe, and scored a macro-F1 of 0.233 that
+day against 0.314 for the previous model, v4, which used it. Without
+\texttt{DAY\_OF\_MONTH}, the date reaches the model only as month and day of
+week, so for v5 that Thursday is identical to any other Thursday in February.
+The most likely cause is that the model can no longer tie the storms of
+February to their dates (the worst Thursdays in the training data, 24~February
+2022 and 23~February 2023, had 9.8\,\% and 10.9\,\% severe delays against
+6.9\,\% overall) and spreads their risk over every Thursday of the month. The
+group scored 13 variants on the 38\,000 labelled live flights of
+27--29~February 2024: only the day of the month separated the models that
+failed from those that did not; model size, regularisation and the 2023 data
+did not. With the current configuration, adding it back gives 0.363 live
+(v5: 0.347, v4: 0.364) and 0.3886 on the test set (v5: 0.3794). The 7~December
+ablation was never repeated after the grid changed the configuration, and with
+the new configuration its gain in the CV mean is more than twice as large
+(0.0060 against 0.0025). The feature
+returned on 11~December. The choice was made on the live flights, with the
+test set only as a reference: the variant with the best test score (0.395,
+square-root class weights) was 0.033 worse live. The final run confirms it
+offline as well: with the day of the month, the CV mean is 0.3869 against
+0.3809 without it, a gain above the margin that the CV would have shown had
+the ablation been repeated. The lesson is that an ablation has to be repeated
+when the configuration changes.
 
 \emph{Hyperparameters.} A small grid (no Optuna, for lack of time) on the
 development sample: \texttt{num\_leaves} $\in \{31, 63\}$,
@@ -242,12 +269,26 @@ $\in \{200, 500\}$, 8 configurations $\times$ 5 folds. Every increase in
 leaves, step or trees raised the mean (Table~\ref{tab:grid}), and the largest
 configuration won with the lowest standard deviation; since it lay on the
 edge of the grid, \texttt{num\_leaves}=127 was also tried and gained only
-0.0008. On the full data the winner scores 0.3809 against 0.3785 for the
-previous configuration (31 leaves, 0.05, 300 trees), a gain of 0.0024, below
+0.0008. On the full data, both without the day of the month, the winner
+scores 0.3809 against 0.3785 for the previous configuration (31 leaves, 0.05,
+300 trees), a gain of 0.0024, below
 the margin. The group kept the larger configuration: the two are tied within
 the noise, the default had already changed after the grid, so going back
 would also be a change without a gain, and the larger one is the most stable
 across folds (standard deviation 0.0088).
+
+\emph{US federal holidays.} \texttt{HOLIDAY\_DAYS} is the signed number of
+days to the nearest federal holiday ($-2$ two days before, 0 on the day, 1 the
+day after), from the pandas holiday calendar, with observed dates. It sits
+behind a training flag (\texttt{--holidays}) and is off by default, for the
+same reason as the day of the month: a model saved without it must receive
+the same columns. On the full data, without the day of the month, it raised
+the CV mean from 0.3809 to 0.3849 (+0.0040), below the margin; four folds
+improved, the March window, which has no federal holiday, fell, and the
+standard deviation rose from 0.0088 to 0.0099. Checked again with the day of
+the month in the live evaluation, it gave +0.003 live and $-$0.001 on the
+test set, so it stays off. With only two years of training data each holiday
+appears twice, so it remains future work for a longer history.
 
 \begin{table}[t]
 \centering
@@ -335,14 +376,79 @@ The quality gate promotes the registered model to \texttt{staging} only if
 production, \texttt{test\_f1\_severe\_delay} $>$ 0.15, and every CV fold is
 above 0.32 (Section~\ref{sec:mlops}).
 
-Table~\ref{tab:results} compares the reference, the first baseline and the
-final model. The baseline gains 0.09 macro-F1 over the reference: the two
+Table~\ref{tab:results} compares the reference, the first baseline, v5 and
+the final model. The baseline gains 0.09 macro-F1 over the reference: the two
 delay classes go from an F1 of 0 to 0.19--0.26, while the F1 of
 \texttt{on\_time} falls from 0.875 to 0.69 because of the class weights,
 which is the trade-off the macro-F1 rewards.
-\todo{Alex --- depois da run final: valores do teste na tabela, matriz de
-confusão (figura do MLflow), F1 por subgrupo (tabela ou heatmap) e um
-parágrafo a comentar.}
+
+The final model in production, v6 (MLflow run \texttt{4192c35d}, with
+\texttt{DAY\_OF\_MONTH}), scores a macro-F1 of 0.3886 on the test set,
+against a CV mean of 0.3869: the difference, 0.0017, is well inside the
+standard deviation across folds (0.0070), so the temporal CV was a reliable
+estimate of the performance on six months the model never saw. The F1 is
+0.735 for \texttt{on\_time}, 0.234 for \texttt{moderate\_delay} and 0.197
+for \texttt{severe\_delay}, and the accuracy is 0.579. The two delay classes
+remain the hard part, with an F1 close to 0.2: with only the schedule as
+input, the model cannot see most of what causes a delay on a given day.
+Against v5, the same configuration without the day of the month, every class
+improves. v6 passed the gate and, as it beat v5 by more than 0.005, the
+promotion to production was automatic: 35 minutes from the merge to the
+deployment, with no manual step.
+The confusion matrix (Fig.~\ref{fig:confusion}) shows the price of the class
+weights. The most common error is a false alarm: 37\,\% of the on-time
+flights are predicted as delayed, and the model predicts
+\texttt{severe\_delay} for 19\,\% of the flights, three times the true share
+(6.3\,\%). In exchange, it catches 40\,\% of the severe delays and 32\,\% of
+the moderate ones, with a precision of 0.13 and 0.19. A model without the
+weights never predicts \texttt{severe\_delay}: in the live evaluation of
+Section~\ref{sec:selection}, the same configuration without weights scored
+0.322 on the test set. For the macro-F1, these false alarms are worth it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{figures/confusion_matrix_v6.png}
+\caption{Confusion matrix of the final model on the test set (Jul--Dec
+2023, 3.46 million flights), MLflow run \texttt{4192c35d}}
+\label{fig:confusion}
+\end{figure}
+
+Table~\ref{tab:subgroups} gives the macro-F1 per subgroup on the test set.
+The spread is about 0.05 across carriers (0.335 for JetBlue, B6, to 0.387
+for Delta, DL) and 0.08 across origin airports (0.335 at LGA to 0.418 at
+ATL), so an overall macro-F1 of 0.389 hides subgroups where the model is
+clearly worse. The day of the month helped the weakest ones most: B6 and
+DFW were below 0.32 without it (0.313 and 0.318 with v5) and are now at
+0.335 and 0.341. The monitoring uses the same subgroups (top 10 carriers and
+top 20 origins) on the live traffic and raises \texttt{SubgroupDegradation}
+when one of them drops below 0.25 over 24 hours with more than 50 flights
+(Section~\ref{sec:monitor}). Every subgroup is at least 0.08 above that
+threshold on the test set, so the alert starts from a clean baseline.
+
+\begin{table}[t]
+\centering
+\caption{Macro-F1 per subgroup on the test set (Jul--Dec 2023); airports
+show the five best and five worst of the top 20}
+\label{tab:subgroups}
+\small
+\begin{tabular}{@{}lc@{\qquad}lc@{}}
+\toprule
+Carrier & Macro & Origin & Macro \\
+\midrule
+DL & 0.387 & ATL & 0.418 \\
+NK & 0.384 & LAX & 0.401 \\
+WN & 0.375 & CLT & 0.392 \\
+UA & 0.369 & other & 0.391 \\
+other & 0.364 & BOS & 0.388 \\
+OO & 0.357 & \multicolumn{1}{c}{$\vdots$} & \\
+AA & 0.355 & MSP & 0.353 \\
+MQ & 0.354 & ORD & 0.353 \\
+YX & 0.349 & LAS & 0.349 \\
+AS & 0.346 & DFW & 0.341 \\
+B6 & 0.335 & LGA & 0.335 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{table}[t]
 \centering
@@ -355,7 +461,8 @@ Model & Data & Macro & on\_time & moder. & severe \\
 \midrule
 Most frequent class & val. & 0.292 & 0.875 & 0.000 & 0.000 \\
 LightGBM 31/300 & val. & 0.380 & 0.693 & 0.255 & 0.193 \\
-Final model & test & \todo{} & \todo{} & \todo{} & \todo{} \\
+v5: 63/500, no day of month & test & 0.379 & 0.716 & 0.231 & 0.191 \\
+\textbf{v6: 63/500 (final)} & test & \textbf{0.389} & \textbf{0.735} & \textbf{0.234} & \textbf{0.197} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -389,9 +496,24 @@ rollback manual documentado em runbook (decisão 12).}
 \label{sec:discussion}
 % 1 paragraph per person. Max 2 pages total.
 
-\subsection{\todo{Alex}}
-\todo{Alex — 1 parágrafo: desafios na preparação dos dados e na
-construção do modelo, o que correu bem, o que farias diferente.}
+\subsection{Alexandre Rodrigues}
+The hardest part of the data work was not the volume but the details that
+break silently: the monthly files and the evaluation API name the same
+columns differently, a delay of exactly 15 minutes sits on a class boundary,
+and many BTS columns are only known after the flight. Writing each of these
+down as a rule with a test (renaming at load time, intervals closed on the
+left, an explicit list of forbidden columns) stopped them from coming back.
+On the model side, the decision I would change is the day of the month. I
+removed it on 7~December with an ablation that was correct for the
+configuration of the time, but I did not repeat it after the grid changed the
+configuration, and with the new one the feature was worth more than twice as
+much. Repeated with the new configuration, the CV would have caught it
+(0.3869 against 0.3809, above the margin); the live traffic caught it first,
+in one day. The historical features taught a similar lesson: a
+feature that helps in training can hurt once its stored tables age. What I
+would do differently is to repeat every ablation when the configuration
+changes, and to keep a small evaluation on dates outside the training
+calendar from the start, instead of trusting the offline numbers alone.
 
 \subsection{\todo{Duarte}}
 \todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
