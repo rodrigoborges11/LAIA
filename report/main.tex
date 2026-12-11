@@ -42,7 +42,7 @@
   \and
   \IEEEauthorblockN{Duarte Pereira}
   \IEEEauthorblockA{DEI, University of Coimbra\\
-                    duarte.pereira@student.uc.pt}
+                    uc2022236193@student.uc.pt}
   \and
   \IEEEauthorblockN{Tiago Carvalho}
   \IEEEauthorblockA{DEI, University of Coimbra\\
@@ -131,15 +131,8 @@ change.
 \label{sec:mlops}
 % Owner: Rodrigo
 
-\subsection{Infrastructure and CI/CD}
-% Owner: Rodrigo
-\todo{Rodrigo — topologia das VMs (VM1 MLflow + staging + DVC remote,
-VM2 produção + monitoring), workflows GitHub Actions (ci, images,
-train, build, deploy), CI com build das duas imagens antes do treino,
-treino dentro da imagem (reprodutibilidade), MLflow Registry com
-aliases staging/production, quality gate automático, promoção
-automática condicional (decisão 9), DVC como remote na VM1 e ingestão
-automática de labels.}
+% Infrastructure and CI/CD — Owner: Rodrigo (replaced by #54)
+% TODO removed to avoid conflict with #54 which writes the full section
 
 \subsection{Inference API}
 \label{sec:api}
@@ -238,13 +231,8 @@ This scheme guarantees that every final model version in the registry is tied to
 \label{sec:monitor}
 % Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
 
-\subsection{Monitoring Infrastructure}
-% Owner: Rodrigo
-\todo{Rodrigo — Prometheus + Grafana na VM2, /metrics da API,
-PSI para numéricas e Chi\textsuperscript{2} para categóricas, alertas
-no Prometheus (performance, drift, latência, erros, subgrupo),
-continuous training acionado por drift/degradação (decisão 5),
-rollback manual documentado em runbook (decisão 12).}
+% Monitoring Infrastructure — Owner: Rodrigo (replaced by #54)
+% TODO removed to avoid conflict with #54 which writes the full section
 
 \subsection{Rolling Macro-F1 and Subgroup Metrics}
 % Owner: Duarte
