@@ -153,10 +153,7 @@ and \texttt{severe\_delay} from 60\,min. The intervals are closed on the left
 (\texttt{pd.cut(..., right=False)}), so a delay of exactly 15\,min is
 \texttt{moderate\_delay}; a unit test fixes this boundary. Columns use light
 types (\texttt{category}, \texttt{float32}): the whole dataset takes about
-0.5\,GiB in memory, so the model can be trained on all of it. Integer columns
-such as the scheduled times are kept as \texttt{float32} rather than
-\texttt{int16}, because a single missing value in future data would make the
-conversion fail.
+0.5\,GiB in memory, so the model can be trained on all of it.
 
 \subsection{Leakage Rules}
 Only information known before the scheduled departure may be used. Every
@@ -223,7 +220,7 @@ dropped after an ablation and brought back on 11~December
 \subsection{Samples and Reproducibility}
 \texttt{scripts/prepare\_data.py} builds the filtered Parquet file and
 \texttt{scripts/make\_samples.py} two samples, both with seed 42: a CI sample
-of 1\,200 flights (50 per month, at least 5 per class), committed to the
+of 1\,200 flights stratified by month and class, committed to the
 repository because the GitHub runners cannot reach the VMs, and a 1\,\%
 development sample of 132\,758 flights, stratified by month and class, for
 fast experiments. The raw files, the full dataset and the development sample
@@ -457,10 +454,12 @@ v5 (no day of month) & test & 0.379 & 0.716 & 0.231 & 0.191 \\
 % Owner: Rodrigo
 
 \textbf{Topology.} The system runs on two virtual machines inside the
-university network (Table~\ref{tab:topology}). VM1 hosts everything that
-produces a model; VM2 hosts only what the leaderboard calls and what watches
-it, so a training run can never take memory from the production API.
-Fig.~\ref{fig:arch} shows how the pieces connect.
+university network (Fig.~\ref{fig:arch}). VM1 (8~GiB) hosts everything
+that produces a model: MLflow with its PostgreSQL, the DVC remote, the
+staging API and the monitoring tables. VM2 (4~GiB) hosts only what the
+leaderboard calls and what watches it: the production API, Prometheus,
+Grafana and Alertmanager. A training run can therefore never take memory from
+the production API. Each VM runs a self-hosted GitHub Actions runner.
 
 \begin{figure*}[t]
 \centering
@@ -472,23 +471,6 @@ on VM2 turns them into quality and drift metrics, and the alerts can start a
 new training run.}
 \label{fig:arch}
 \end{figure*}
-
-\begin{table}[htbp]
-\caption{Infrastructure}
-\label{tab:topology}
-\centering
-\footnotesize
-\begin{tabular}{@{}p{0.2\columnwidth}p{0.72\columnwidth}@{}}
-\toprule
-VM1 (8~GiB) & MLflow server (PostgreSQL backend, proxied artefact store),
-DVC remote, staging API (port 8001), \texttt{monitoring} schema (predictions
-and labels), self-hosted runner \texttt{vm1} \\
-VM2 (4~GiB) & Production API (port 8080), Prometheus, Grafana,
-Alertmanager, node-exporter, self-hosted runner \texttt{vm2} \\
-GitHub & Actions (CI, image builds), GHCR (images), branch protection \\
-\bottomrule
-\end{tabular}
-\end{table}
 
 \textbf{One artefact, two images.} The model is a single scikit-learn
 \texttt{Pipeline} (feature engineering and LightGBM) serialised by MLflow, so
@@ -638,27 +620,16 @@ has no stored prediction, for example after a restart, are kept as well:
 they cannot be joined for the rolling F1, but they are still valid training
 data.
 
-\textbf{Storing predictions and labels.} The API writes one row per flight to
-two PostgreSQL tables on VM1, \texttt{monitoring.predictions} (with the
-whole input flight, so it can later become training data) and
-\texttt{monitoring.labels}, both keyed by \texttt{(request\_id,
-flight\_index)}; a view joins them for the monitoring jobs. The writes use
-\texttt{INSERT \dots{} ON CONFLICT DO NOTHING}, so a batch delivered twice is
-stored once. They run on a single background thread with a bounded queue of
-200 batches, so a slow or unreachable database never delays nor fails
+\textbf{Storing predictions and labels.} Each flight is written to
+PostgreSQL on VM1, the prediction with the whole input flight (so it can
+later become training data) and the label in a second table, joined by
+\texttt{(request\_id, flight\_index)}. The writes run on a background
+thread with a bounded queue, so a slow or unreachable database never delays
 \texttt{/classify}: with PostgreSQL stopped, five batches of 1000 flights
-were still answered in 0.06~s. Rows written, failed and dropped are counted
-per table and mode in \texttt{/metrics}, and the API connects with a role
-that can only read and insert.
-
-\textbf{Testing.} Unit tests send the request and the labels delivery
-exactly as documented by the leaderboard, flights with every field set to
-\texttt{null}, unseen carriers and airports, unknown fields and a batch of
-1000 flights, against a pipeline trained on the CI sample; the storage is
-tested against SQLite, including duplicates, orphan labels and a full
-queue. Before each promotion, contract tests run the same kind of checks
-over HTTP against the deployed staging container
-(Section~\ref{sec:mlops}).
+were still answered in 0.06~s. A batch delivered twice is stored once, and
+the API connects with a role that can only read and insert. Unit tests cover
+the leaderboard's request and label formats, null fields, unseen categories
+and the storage (against SQLite).
 
 % --- 4. Monitoring and drift (ownership: Rodrigo + Duarte) ----
 \section{Monitoring and Drift Detection Approach}
@@ -931,14 +902,15 @@ not only SQLite, since the two differ in details such as types and schemas.
 The hardest part was not building the pipeline but making each stage fail
 loudly. Building the images before training, deploying staging as a real
 container, and promoting only through contract tests each caught a bug that
-the model metrics would never have shown. Two lessons came from production
-itself. First, offline evaluation is not enough: v5 passed every gate and
-still failed on live flights, and only live
-monitoring and an evaluation on live flights showed why. Second, the
-monitoring needs monitoring: the hourly job silently stopped because GitHub
-skips scheduled workflows, and only an alert on stale metrics revealed it.
-With more time I would evaluate every candidate on recent live flights
-before promotion, not only on the 2023 test set.
+the model metrics would never have shown. Running everything inside
+containers on self-hosted runners had its own cost: training failed from 7
+to 10~December because the container user had no name, which DVC and MLflow
+need.
+The lesson I take is that the pipeline and the monitoring need watching as
+much as the model: the hourly monitoring job also stopped without notice,
+and only an alert on stale metrics revealed it. With more time I would
+evaluate every candidate on recent live flights before promotion, not only
+on the 2023 test set.
 
 % --- 6. Conclusion (ownership: Rodrigo) -----------------------
 \section{Conclusion}
@@ -946,11 +918,9 @@ We delivered an MLOps system in which every model in production can be
 traced to a Git commit, a DVC data version and a training image, and in
 which a merge is enough to train, validate, test, promote and deploy a new
 model. The production model reaches a test macro-F1 of 0.389, against
-0.292 for the majority-class baseline. More importantly, the system proved
-itself in operation: live monitoring revealed that a model which passed
-every offline check over-predicted severe delays on 2024 flights, the
-cause was found by evaluating candidate models on the labelled live
-flights, and the fix reached production in 35~minutes with no manual step.
+0.292 for the majority-class baseline. In operation, the monitoring caught
+a regression that the offline checks had missed, and the fix reached
+production in 35~minutes with no manual step.
 
 The main limitations are known. The predictive ceiling, around 0.39
 macro-F1 in every variant we tried, comes from the information available
