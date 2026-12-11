@@ -1,6 +1,6 @@
 """Tests for quality gate logic (unit tests without MLflow)."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import mlflow
 
@@ -304,3 +304,46 @@ def test_threshold_constants():
     assert REGRESSION_TOLERANCE == 0.01
     assert SEVERE_MIN == 0.15
     assert CV_MIN == 0.32
+
+
+def test_evaluate_gate_final_model_vs_regular_production_success():
+    """Final model vs production with macro_f1 -> re-evaluation succeeds.
+
+    Mocks evaluate_production_on_test_set directly to return controlled
+    production metrics (~0.38 macro_f1, ~0.25 severe). Candidate gets 0.39
+    macro_f1, 0.30 severe -> passes (0.39 > 0.38 - 0.01, 0.30 > 0.25 - 0.01).
+    """
+    run_id = "final_run"
+    mock_run = MockRun(
+        {
+            "test_macro_f1": 0.39,
+            "test_f1_severe_delay": 0.30,
+            "cv_fold_1_macro_f1": 0.35,
+            "cv_fold_2_macro_f1": 0.36,
+            "cv_fold_3_macro_f1": 0.34,
+            "cv_fold_4_macro_f1": 0.35,
+            "cv_fold_5_macro_f1": 0.36,
+        }
+    )
+    # Production has regular macro_f1 (not test_) - v4 trained on 2022 only
+    mock_prod_run = MockRun({"macro_f1": 0.37})
+    mock_versions = [
+        MagicMock(version="1", run_id="prod_run"),
+        MagicMock(version="2", run_id="final_run"),
+    ]
+    client = MockClient(
+        {"final_run": mock_run, "prod_run": mock_prod_run}, mock_versions
+    )
+
+    with patch(
+        "monitoring.quality_gate.evaluate_production_on_test_set",
+        return_value=(0.38, 0.25, None),
+    ):
+        result = evaluate_gate(run_id, client, "flight-delay-classifier")
+
+    assert result.passed is True
+    # Re-evaluation succeeded -> compare with production's test_macro_f1
+    assert "production(test_macro_f1" in result.checks["no_regression"][1]
+    # Severe delay also checked on re-evaluated production
+    assert "no_regression_severe" in result.checks
+    assert result.checks["no_regression_severe"][0] is True
