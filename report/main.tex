@@ -254,7 +254,11 @@ records. And it is fast on CPU: with 31 leaves and 300 trees it trains on the
 6.5 million flights of 2022 in about 40\,s. The classifier uses \texttt{class\_weight="balanced"}, which gives
 the rare classes more weight without duplicating or removing data, in line
 with the macro-F1. A \texttt{DummyClassifier} that always predicts the most
-frequent class, inside the same pipeline, is the reference.
+frequent class, inside the same pipeline, is the reference. No other model
+family was tested, which we should have done: a logistic regression and
+another boosting library (XGBoost or CatBoost) under the same temporal CV
+would show whether the ceiling of about 0.39 comes from the features, as we
+believe, or also from the choice of model.
 
 \subsection{Temporal Cross-Validation}
 With a single validation window the differences between configurations did
@@ -958,7 +962,8 @@ secret is the next step.
 With more time, we would add a shadow or canary stage that evaluates every
 candidate on recent labelled live flights before promotion, tune the
 decision threshold of \texttt{severe\_delay} (or calibrate the
-probabilities) to cut false alarms on calm days, add weather and
+probabilities) to cut false alarms on calm days, compare LightGBM with
+other model families under the same CV, add weather and
 delay-propagation features, and replace the fixed 2023 test set with a
 rolling evaluation window as live data accumulate.
 
