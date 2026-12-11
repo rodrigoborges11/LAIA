@@ -157,15 +157,17 @@ types (\texttt{category}, \texttt{float32}): the whole dataset takes about
 0.5\,GiB in memory, so the model can be trained on all of it.
 
 \subsection{Leakage Rules}
-Only information known before the scheduled departure may be used. Every
-column describing what happened afterwards is forbidden: the actual departure
+For the flight being predicted, only information known before its
+scheduled departure may be used. Outcomes of \emph{earlier} flights are
+allowed, as suggested at the checkpoint, and are used by the historical
+features of Section~\ref{sec:history}. Every column describing what happened
+to the flight itself afterwards is forbidden: the actual departure
 (\texttt{DepTime}, \texttt{DepDelay}, \dots), taxi and flight times
 (\texttt{TaxiOut}, \texttt{WheelsOff}, \texttt{AirTime}, \dots), the actual
 arrival (\texttt{ArrTime}, \texttt{ArrDel15}, \dots), the delay causes
 (\texttt{CarrierDelay}, \texttt{WeatherDelay}, \dots) and every cancellation
-and diversion field. \texttt{ARR\_DELAY} is read only to build the target (and,
-under a strict time rule, the historical features of
-Section~\ref{sec:history}); it never reaches the classifier. Two fields known
+and diversion field. \texttt{ARR\_DELAY} is read only to build the target and those
+historical features; it never reaches the classifier directly. Two fields known
 in advance were also left out: \texttt{TAIL\_NUM}, because the aircraft can be
 swapped and it has 6\,349 values, and \texttt{OP\_CARRIER\_FL\_NUM}, an
 identifier with little information of its own.
