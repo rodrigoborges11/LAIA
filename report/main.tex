@@ -41,9 +41,9 @@
   \IEEEauthorblockA{DEI, University of Coimbra\\
                     uc2022249408@student.uc.pt}
   \and
-  \IEEEauthorblockN{Duarte \todo{last name}}
+  \IEEEauthorblockN{Duarte Pereira}
   \IEEEauthorblockA{DEI, University of Coimbra\\
-                    \todo{email}}
+                    uc2022236193@student.uc.pt}
   \and
   \IEEEauthorblockN{Tiago Carvalho}
   \IEEEauthorblockA{DEI, University of Coimbra\\
@@ -58,24 +58,13 @@
 
 % --- Abstract -------------------------------------------------
 \begin{abstract}
-% Draft (11 Dec): re-read once every chapter is final.
-We present an end-to-end MLOps system that classifies the arrival delay of
-US domestic flights into three classes (on time, moderate, severe) from
-information known before departure, trained on 13.3 million flights from
-the Bureau of Transportation Statistics (2022--2023) and served to a live
-leaderboard. A single scikit-learn pipeline (feature engineering and
-LightGBM) is the only artefact that is trained, registered in MLflow,
-baked into the serving image and deployed. Every merge that changes the model or the serving code runs a chain of
-GitHub Actions workflows: training inside a versioned image with
-DVC-tracked data, a quality gate, contract tests against a deployed
-staging API, and a promotion rule that replaces the production model only
-when it is measurably better. Prometheus and Grafana monitor the API,
-the rolling macro-F1 overall and per subgroup, and input and label drift;
-alerts can trigger retraining. The production model reaches a test
-macro-F1 of 0.389 against 0.292 for the majority-class baseline. Live
-monitoring caught a regression that offline evaluation had missed; it was
-diagnosed on the labelled live flights, fixed, and the corrected model
-was promoted with no manual step.
+\todo{Rodrigo — 150 a 200 palavras. Problema (classificar severidade de
+atrasos de chegada dos voos BTS 2022--2023 em três classes), motivação,
+arquitetura a muito alto nível (API FastAPI + MLflow + CI/CD + monitoring),
+resultado principal (macro-F1 atingido + contraste com baseline), e o
+que é novo neste trabalho (pipeline único end-to-end + promoção
+automática condicional + drift por subgrupo). Escreve-se por último,
+quando tudo o resto estiver fechado.}
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -84,277 +73,29 @@ MLOps, flight delay prediction, LightGBM, MLflow, drift detection, CI/CD
 
 % --- 0. Introduction (ownership: Rodrigo) ---------------------
 \section{Introduction}
-Flight delays are costly for airlines and passengers, and an early estimate
-of how late a flight will arrive is useful long before departure. This
-project frames the problem as three-class classification of the arrival
-delay of US domestic flights: \texttt{on\_time} (less than 15~minutes),
-\texttt{moderate\_delay} (15 to 59~minutes) and \texttt{severe\_delay}
-(60~minutes or more), using only information available before the
-scheduled departure. The data are the Bureau of Transportation Statistics
-on-time performance records for 2022 and 2023~\cite{bts2023}: 13.3~million
-flights after removing cancelled and diverted ones, with severe delays in
-about 7\,\% of them. Macro-F1 is the main metric, so that the two delay
-classes weigh as much as the majority class.
-
-The assignment puts the engineering first: reproducibility, automation,
-reliability and monitoring are valued over predictive performance. The
-model is served through an inference API that an external leaderboard
-calls with batches of 2024 flights, in a \emph{sandbox} mode and in a
-\emph{live} mode whose true delays arrive hours later through a
-\texttt{/labels} endpoint. This setting brings the problems a real
-deployment has: delayed labels, data from a period the model never saw,
-an endpoint that must not go down, and the need to change the model
-without breaking it.
-
-Our design rests on three choices. First, one artefact: a single
-scikit-learn pipeline contains the feature engineering and the classifier,
-so training and serving cannot diverge. Second, every change goes through
-the same automated path, from a pull request to training in a versioned
-image, a quality gate, contract tests on a deployed staging API and a
-conditional promotion to production. Third, production is watched: live
-macro-F1, per-subgroup metrics and drift are computed every hour, and
-alerts can trigger retraining.
-
-The rest of the paper follows the system. Section~\ref{sec:data} describes
-the dataset and its preprocessing, and Section~\ref{sec:model} the model
-and the training strategy, including temporal cross-validation.
-Section~\ref{sec:mlops} covers the infrastructure, CI/CD, experiment
-tracking, model versioning and the inference API. Section~\ref{sec:monitor}
-presents monitoring and drift detection, with a regression caught in
-production as a case study. Section~\ref{sec:discussion} discusses the
-results and the challenges each team member faced, and the last section
-concludes.
+\todo{Rodrigo — 1 página. Contexto (BTS, 2022--2023, classes
+\texttt{on\_time}/\texttt{moderate\_delay}/\texttt{severe\_delay}), o
+critério do enunciado (robustez e automação antes de performance), a
+estrutura do documento (secção a secção).}
 
 % --- 1. Dataset and preprocessing (ownership: Alex) -----------
 \section{Dataset and Preprocessing Steps}
 \label{sec:data}
-% Owner: Alex — source: docs/dados.md
-
-\subsection{Source and Column Names}
-The data are the monthly on-time performance files of the US Bureau of
-Transportation Statistics~\cite{bts2023} for the 24 months of 2022 and 2023,
-the only years the assignment allows. The monthly files use names that differ
-from the BTS field-selection page, which is the format the evaluation sends to
-the API (e.g.\ \texttt{FlightDate} vs.\ \texttt{FL\_DATE},
-\texttt{Reporting\_Airline} vs.\ \texttt{OP\_UNIQUE\_CARRIER}).
-\texttt{pipeline/data.py} renames them at load time, so training and serving
-use the same names and the API never translates a request. Only 15 of the
-roughly 110 columns are read: the others are leaks or repeat information
-already kept, and leaving them out saves memory on the 8\,GiB training VM.
-
-\subsection{Filtering and Target}
-Cancelled and diverted flights, and flights without an arrival delay, are
-removed, as the assignment requires; 13\,275\,415 flights remain. The target
-comes from \texttt{ARR\_DELAY} (negative values mean an early arrival):
-\texttt{on\_time} below 15\,min, \texttt{moderate\_delay} from 15 to 59\,min
-and \texttt{severe\_delay} from 60\,min. The intervals are closed on the left
-(\texttt{pd.cut(..., right=False)}), so a delay of exactly 15\,min is
-\texttt{moderate\_delay}; a unit test fixes this boundary. Columns use light
-types (\texttt{category}, \texttt{float32}): the whole dataset takes about
-0.5\,GiB in memory, so the model can be trained on all of it. Integer columns
-such as the scheduled times are kept as \texttt{float32} rather than
-\texttt{int16}, because a single missing value in future data would make the
-conversion fail.
-
-\subsection{Leakage Rules}
-Only information known before the scheduled departure may be used. Every
-column describing what happened afterwards is forbidden: the actual departure
-(\texttt{DepTime}, \texttt{DepDelay}, \dots), taxi and flight times
-(\texttt{TaxiOut}, \texttt{WheelsOff}, \texttt{AirTime}, \dots), the actual
-arrival (\texttt{ArrTime}, \texttt{ArrDel15}, \dots), the delay causes
-(\texttt{CarrierDelay}, \texttt{WeatherDelay}, \dots) and every cancellation
-and diversion field. \texttt{ARR\_DELAY} is read only to build the target (and,
-under a strict time rule, the historical features of
-Section~\ref{sec:history}); it never reaches the classifier. Two fields known
-in advance were also left out: \texttt{TAIL\_NUM}, because the aircraft can be
-swapped and it has 6\,349 values, and \texttt{OP\_CARRIER\_FL\_NUM}, an
-identifier with little information of its own.
-
-\subsection{Class Balance and Split}
-The classes are imbalanced (Table~\ref{tab:data}): always predicting
-\texttt{on\_time} gives 79\,\% accuracy but a macro-F1 of only 0.29. This is
-why the model uses class weights and why macro-F1 is the main metric. The
-shares are almost the same in 2022 and 2023, so the temporal split does not
-change the target distribution much.
-
-The split is temporal: training on 2022, validation on January--June 2023 and
-test on July--December 2023. The evaluation scores flights from later years,
-so validation must also be ``in the future'' of the training data; a random
-split would mix neighbouring days and give optimistic results. The test set is
-used once, to score the final model, and never to choose models or
-hyperparameters (Section~\ref{sec:final}).
-
-\begin{table}[t]
-\centering
-\caption{Flights after filtering, per split and per class}
-\label{tab:data}
-\small
-\begin{tabular}{@{}lrrrr@{}}
-\toprule
-Split & Flights & on\_time & moderate & severe \\
-\midrule
-Train (2022) & 6\,532\,012 & 78.9\,\% & 14.1\,\% & 7.0\,\% \\
-Val.\ (Jan--Jun 2023) & 3\,279\,959 & \multirow{2}{*}{79.4\,\%} & \multirow{2}{*}{13.7\,\%} & \multirow{2}{*}{6.9\,\%} \\
-Test (Jul--Dec 2023) & 3\,463\,444 & & & \\
-\midrule
-Total & 13\,275\,415 & 79.2\,\% & 13.9\,\% & 6.9\,\% \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Features}
-The API receives eight raw columns: \texttt{FL\_DATE},
-\texttt{OP\_UNIQUE\_CARRIER}, \texttt{ORIGIN}, \texttt{DEST},
-\texttt{CRS\_DEP\_TIME}, \texttt{CRS\_ARR\_TIME}, \texttt{CRS\_ELAPSED\_TIME}
-and \texttt{DISTANCE}. The first four are required and may be null; the others
-may be missing. One function, \texttt{add\_features}, turns them into the model
-features: carrier, origin and destination as categories (17, 372 and 373
-values), month and day of week from the date, scheduled departure and arrival
-hour (\texttt{CRS\_DEP\_TIME // 100}), distance and scheduled elapsed time. In
-the first baseline the origin and the carrier were the most important features
-(19.2\,\% and 18.5\,\% of the total gain), followed by the departure hour (16\,\%)
-and the month (15\,\%), which is one more reason to monitor performance per
-carrier and per origin airport. The day of the month is also computed; it was
-dropped after an ablation and brought back after the live evaluation
-(Section~\ref{sec:selection}).
-
-\subsection{Samples and Reproducibility}
-\texttt{scripts/prepare\_data.py} builds the filtered Parquet file and
-\texttt{scripts/make\_samples.py} two samples, both with seed 42: a CI sample
-of 1\,200 flights (50 per month, at least 5 per class), committed to the
-repository because the GitHub runners cannot reach the VMs, and a 1\,\%
-development sample of 132\,758 flights, stratified by month and class, for
-fast experiments. The raw files, the full dataset and the development sample
-are versioned with DVC, with the remote on the training VM, and every MLflow
-run records the DVC version of the data it used.
+% Owner: Alex — expandir docs/dados.md
+\todo{Alex — fonte BTS, filtragem (cancelados/desviados fora), schema,
+renomeação para nomes BTS canónicos, construção do target com
+\texttt{pd.cut(..., right=False)}, regras anti-leakage (colunas
+proibidas), estatísticas por classe, split treino/val/teste.}
 
 % --- 2. Model architecture and training (ownership: Alex) -----
 \section{Model Architecture and Training Strategy}
 \label{sec:model}
 % Owner: Alex
-
-\subsection{A Single Pipeline}
-The model is one scikit-learn pipeline,
-\texttt{FunctionTransformer(add\_features)} followed by a LightGBM
-classifier~\cite{lightgbm}. Raw BTS columns go in and a delay class comes out.
-The same object is fitted by the training script, registered in MLflow and
-loaded by the API, so training and serving apply exactly the same
-transformation and the API code never computes a feature. MLflow saves it with
-skops, which, unlike pickle, does not run arbitrary code when loading; in
-exchange, every type in the pipeline has to be listed by its exact name
-(\texttt{SKOPS\_TRUSTED\_TYPES}).
-
-LightGBM was chosen for three properties. It handles categorical features
-natively, and at prediction time it maps categories to those seen in
-training, so an unseen carrier or airport becomes a missing value instead of
-an error, a requirement of the assignment that a unit test checks. It handles
-missing values natively, which matters because the API accepts partial
-records. And it is fast on CPU: with 31 leaves and 300 trees it trains on the
-6.5 million flights of 2022 in about 40\,s. The classifier uses \texttt{class\_weight="balanced"}, which gives
-the rare classes more weight without duplicating or removing data, in line
-with the macro-F1. A \texttt{DummyClassifier} that always predicts the most
-frequent class, inside the same pipeline, is the reference.
-
-\subsection{Temporal Cross-Validation}
-With a single validation window the differences between configurations did
-not show: in the first experiments 63 leaves and 500 trees gained only 0.002
-over 31 leaves and 300 trees. The cross-validation therefore uses five consecutive 30-day windows, from
-1~February to 30~June 2023; each fold trains on every flight before its
-window (expanding window) and is scored on the window. The folds are built
-from dates and not with \texttt{TimeSeriesSplit}, whose \texttt{test\_size}
-counts rows, not days. The last window ends where the test set starts, so the
-test set is never touched. Each run logs \texttt{cv\_fold\_1\_macro\_f1} to
-\texttt{cv\_fold\_5\_macro\_f1}, \texttt{cv\_macro\_f1\_mean} and
-\texttt{cv\_macro\_f1\_std}, the names the quality gate reads.
-
-\subsection{Model Selection}
-\label{sec:selection}
-The group fixed one rule before the experiments: a change to the model
-(feature or hyperparameters) is adopted only if it improves
-\texttt{cv\_macro\_f1\_mean} by more than 0.005, since the standard deviation
-across folds is about 0.01 and smaller differences are noise.
-
-\emph{Day of the month.} With 11.7\,\% of the gain, \texttt{DAY\_OF\_MONTH}
-looked like the model memorising dates of 2022 that will not repeat (winter
-storms, the operational crisis of December 2022). With the configuration of
-the time (31 leaves, 0.05, 300 trees), removing it lowered the CV mean on the
-full data from 0.3810 to 0.3785, less than the margin, so on 7~December it was
-removed. It was dropped in the training script and not in
-\texttt{add\_features}, so the model in production, which expected it, kept
-working.
-
-The live traffic reversed this decision. The final model without the
-feature (v5) predicted \texttt{severe\_delay} for 41\,\% of the flights of
-29~February 2024, when 6\,\% were severe, and scored a macro-F1 of 0.233 that
-day against 0.314 for the previous model, v4, which used it. Without
-\texttt{DAY\_OF\_MONTH}, the date reaches the model only as month and day of
-week, so for v5 that Thursday is identical to any other Thursday in February.
-The most likely cause is that the model can no longer tie the storms of
-February to their dates (the worst Thursdays in the training data, 24~February
-2022 and 23~February 2023, had 9.8\,\% and 10.9\,\% severe delays against
-6.9\,\% overall) and spreads their risk over every Thursday of the month. The
-group scored 13 variants on the 38\,000 labelled live flights of
-27--29~February 2024: only the day of the month separated the models that
-failed from those that did not; model size, regularisation and the 2023 data
-did not. With the current configuration, adding it back gives 0.363 live
-(v5: 0.347, v4: 0.364) and 0.3886 on the test set (v5: 0.3794). The 7~December
-ablation was never repeated after the grid changed the configuration; with
-the new configuration the CV mean rises from 0.3809 to 0.3869, a gain of
-0.0060, above the margin and more than twice the 0.0025 measured on
-7~December. The feature
-returned on 11~December. The choice was made on the live flights, with the
-test set only as a reference: the variant with the best test score (0.395,
-square-root class weights) was 0.033 worse live. The lesson is that an
-ablation has to be repeated when the configuration changes.
-
-\emph{Hyperparameters.} A small grid (no Optuna, for lack of time) on the
-development sample: \texttt{num\_leaves} $\in \{31, 63\}$,
-\texttt{learning\_rate} $\in \{0.05, 0.1\}$ and \texttt{n\_estimators}
-$\in \{200, 500\}$, 8 configurations $\times$ 5 folds. Every increase in
-leaves, step or trees raised the mean (Table~\ref{tab:grid}), and the largest
-configuration won with the lowest standard deviation; since it lay on the
-edge of the grid, \texttt{num\_leaves}=127 was also tried and gained only
-0.0008. On the full data, both without the day of the month, the winner
-scores 0.3809 against 0.3785 for the previous configuration (31 leaves, 0.05,
-300 trees), a gain of 0.0024, below
-the margin. The group kept the larger configuration: the two are tied within
-the noise, the default had already changed after the grid, so going back
-would also be a change without a gain, and the larger one is the most stable
-across folds (standard deviation 0.0088).
-
-\emph{US federal holidays.} \texttt{HOLIDAY\_DAYS} is the signed number of
-days to the nearest federal holiday ($-2$ two days before, 0 on the day, 1 the
-day after), from the pandas holiday calendar, with observed dates. It sits
-behind a training flag (\texttt{--holidays}) and is off by default, for the
-same reason as the day of the month: a model saved without it must receive
-the same columns. On the full data, without the day of the month, it raised
-the CV mean from 0.3809 to 0.3849 (+0.0040), below the margin; four folds
-improved, the March window, which has no federal holiday, fell, and the
-standard deviation rose from 0.0088 to 0.0099. Checked again with the day of
-the month in the live evaluation, it gave +0.003 live and $-$0.001 on the
-test set, so it stays off. With only two years of training data each holiday
-appears twice, so it remains future work for a longer history.
-
-\begin{table}[t]
-\centering
-\caption{Hyperparameter grid, temporal CV on the 1\,\% sample}
-\label{tab:grid}
-\small
-\begin{tabular}{@{}rrrcc@{}}
-\toprule
-Leaves & Rate & Trees & CV mean & CV std \\
-\midrule
-\textbf{63} & \textbf{0.1} & \textbf{500} & \textbf{0.3792} & \textbf{0.0112} \\
-63 & 0.05 & 500 & 0.3757 & 0.0145 \\
-63 & 0.1 & 200 & 0.3696 & 0.0138 \\
-31 & 0.1 & 500 & 0.3684 & 0.0121 \\
-63 & 0.05 & 200 & 0.3670 & 0.0146 \\
-31 & 0.05 & 500 & 0.3669 & 0.0130 \\
-31 & 0.1 & 200 & 0.3647 & 0.0130 \\
-31 & 0.05 & 200 & 0.3608 & 0.0149 \\
-\bottomrule
-\end{tabular}
-\end{table}
+\todo{Alex — pipeline único sklearn (FunctionTransformer(add\_features) +
+LGBMClassifier), categóricas nativas do LightGBM (OOV robusto),
+features históricas por janela de 30 dias, time-series cross-validation
+(5 folds, test\_size 30 dias), hiperparâmetros escolhidos no CV,
+baseline vs modelo final, F1 por classe, matriz de confusão.}
 
 \subsection{Historical Features Without Leakage}
 \label{sec:history}
@@ -386,136 +127,11 @@ of every flight from day \(t\) onwards to 999 minutes leaves the features of
 all flights up to and including day \(t\) unchanged, while later flights do
 change.
 
-At prediction time the API has no \texttt{ARR\_DELAY}, so the transformer
-also stores, when it is fitted, the tables of the last 30 days of the
-training data, and the API looks the keys up in them. The tables are part of
-the pipeline artifact, so the API depends on no database. A window with fewer
-than 10 flights gives a missing value, the same in training and serving, and
-LightGBM handles it natively.
-
-On the full data the features did not pass the selection rule: the CV mean
-fell from 0.3809 to 0.3769 and the standard deviation rose from 0.0088 to
-0.0296. The cause is that the stored tables age. In training every flight
-sees its own fresh window, but at prediction time it sees the window that
-ended with the training data. With the tables of the previous month the
-features help (June with the tables of May: 0.422, the best fold of all
-runs); with an atypical month they hurt (February with the tables of a stormy
-January: 0.329). The features therefore stay in the code behind a flag,
-disabled by default. They would only pay off with frequent retraining, for
-instance retraining triggered by drift (Section~\ref{sec:monitor}).
-
-\subsection{Final Model and Evaluation}
-\label{sec:final}
-The final run (\texttt{--final} in \texttt{pipeline/train.py}) does three
-things in one MLflow run: the temporal CV; a model trained on 2022 and
-January--June 2023 and scored once on the test set (July--December 2023),
-which gives \texttt{test\_macro\_f1}, \texttt{test\_f1\_severe\_delay}, the
-confusion matrix and the macro-F1 per subgroup (top 10 carriers and top 20
-origin airports, the rest grouped as ``other''); and a model retrained on all
-of 2022 and 2023, which is the one registered. No validation macro-F1 is
-logged, because January--June 2023 is inside the training data of the
-registered model. The run is tagged \texttt{final=true}.
-
-The quality gate promotes the registered model to \texttt{staging} only if
-\texttt{test\_macro\_f1} $>$ 0.35, it is not more than 0.01 below the model in
-production, \texttt{test\_f1\_severe\_delay} $>$ 0.15, and every CV fold is
-above 0.32 (Section~\ref{sec:mlops}).
-
-Table~\ref{tab:results} compares the reference, the first baseline, v5 and
-the final model. The baseline gains 0.09 macro-F1 over the reference: the two
-delay classes go from an F1 of 0 to 0.19--0.26, while the F1 of
-\texttt{on\_time} falls from 0.875 to 0.69 because of the class weights,
-which is the trade-off the macro-F1 rewards.
-
-The final model in production, v6 (MLflow run \texttt{4192c35d}, with
-\texttt{DAY\_OF\_MONTH}), scores a macro-F1 of 0.3886 on the test set,
-against a CV mean of 0.3869: the difference, 0.0017, is well inside the
-standard deviation across folds (0.0070), so the temporal CV was a reliable
-estimate of the performance on six months the model never saw. The F1 is
-0.735 for \texttt{on\_time}, 0.234 for \texttt{moderate\_delay} and 0.197
-for \texttt{severe\_delay}, and the accuracy is 0.579. The two delay classes
-remain the hard part, with an F1 close to 0.2: with only the schedule as
-input, the model cannot see most of what causes a delay on a given day.
-Against v5, the same configuration without the day of the month, every class
-improves. v6 passed the gate and, as it beat v5 by more than 0.005, the
-promotion to production was automatic: 35 minutes from the merge to the
-deployment, with no manual step.
-The confusion matrix (Fig.~\ref{fig:confusion}) shows the price of the class
-weights. The most common error is a false alarm: 37\,\% of the on-time
-flights are predicted as delayed, and the model predicts
-\texttt{severe\_delay} for 19\,\% of the flights, three times the true share
-(6.3\,\%). In exchange, it catches 40\,\% of the severe delays and 32\,\% of
-the moderate ones, with a precision of 0.13 and 0.19. A model without the
-weights never predicts \texttt{severe\_delay}: in the live evaluation of
-Section~\ref{sec:selection}, the same configuration without weights scored
-0.322 on the test set. For the macro-F1, these false alarms are worth it.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.85\columnwidth]{figures/confusion_matrix_v6.png}
-\caption{Confusion matrix of the final model on the test set (Jul--Dec
-2023, 3.46 million flights), MLflow run \texttt{4192c35d}}
-\label{fig:confusion}
-\end{figure}
-
-Table~\ref{tab:subgroups} gives the macro-F1 per subgroup on the test set.
-The spread is about 0.05 across carriers (0.335 for JetBlue, B6, to 0.387
-for Delta, DL) and 0.08 across origin airports (0.335 at LGA to 0.418 at
-ATL), so an overall macro-F1 of 0.389 hides subgroups where the model is
-clearly worse. The day of the month helped the weakest ones most: B6 and
-DFW were below 0.32 without it (0.313 and 0.318 with v5) and are now at
-0.335 and 0.341. The monitoring uses the same subgroups (top 10 carriers and
-top 20 origins) on the live traffic and raises \texttt{SubgroupDegradation}
-when one of them drops below 0.25 over 24 hours with more than 50 flights
-(Section~\ref{sec:monitor}). Every subgroup is at least 0.08 above that
-threshold on the test set, so the alert starts from a clean baseline.
-
-\begin{table}[t]
-\centering
-\caption{Macro-F1 per subgroup on the test set (Jul--Dec 2023); airports
-show the five best and five worst of the top 20}
-\label{tab:subgroups}
-\small
-\begin{tabular}{@{}lc@{\qquad}lc@{}}
-\toprule
-Carrier & Macro & Origin & Macro \\
-\midrule
-DL & 0.387 & ATL & 0.418 \\
-NK & 0.384 & LAX & 0.401 \\
-WN & 0.375 & CLT & 0.392 \\
-UA & 0.369 & other & 0.391 \\
-other & 0.364 & BOS & 0.388 \\
-OO & 0.357 & \multicolumn{1}{c}{$\vdots$} & \\
-AA & 0.355 & MSP & 0.353 \\
-MQ & 0.354 & ORD & 0.353 \\
-YX & 0.349 & LAS & 0.349 \\
-AS & 0.346 & DFW & 0.341 \\
-B6 & 0.335 & LGA & 0.335 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\begin{table}[t]
-\centering
-\caption{Macro-F1 and F1 per class}
-\label{tab:results}
-\small
-\begin{tabular}{@{}lccccc@{}}
-\toprule
-Model & Data & Macro & on\_time & moder. & severe \\
-\midrule
-Most frequent class & val. & 0.292 & 0.875 & 0.000 & 0.000 \\
-LightGBM 31/300 & val. & 0.380 & 0.693 & 0.255 & 0.193 \\
-v5: 63/500, no day of month & test & 0.379 & 0.716 & 0.231 & 0.191 \\
-\textbf{v6: 63/500 (final)} & test & \textbf{0.389} & \textbf{0.735} & \textbf{0.234} & \textbf{0.197} \\
-\bottomrule
-\end{tabular}
-\end{table}
-
 % --- 3. MLOps pipeline (ownership: Rodrigo) -------------------
 \section{MLOps Pipeline Design and Implementation}
 \label{sec:mlops}
 % Owner: Rodrigo
+
 \subsection{Infrastructure and CI/CD}
 % Owner: Rodrigo
 
@@ -585,6 +201,26 @@ for review. Merging it is what triggers a retraining, so a human decides
 when 2024 data reaches a model. The same workflow enforces the 90-day
 retention of the monitoring tables: older rows are exported to Parquet,
 pushed to DVC, and only then deleted from PostgreSQL.
+
+\subsection{Experiment and Model Versioning}
+% Owner: Duarte
+The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs with full traceability: code version (Git commit SHA), data version (DVC commit), hyperparameters, metrics, and the serialized pipeline artefact \cite{mlflow}. Three key conventions ensure reproducibility:
+
+\begin{itemize}
+    \item \textbf{Naming:} Registered model \texttt{flight-delay-classifier}; experiment \texttt{flight-delay-severity}; runs tagged with \texttt{git\_commit}, \texttt{dvc\_version}, \texttt{triggered\_by}, \texttt{split.val\_start}, \texttt{split.test\_start}.
+    \item \textbf{Aliases (no stages):} Only two aliases are used — \texttt{staging} (candidate model, automatically set when quality gate passes) and \texttt{production} (live model). The deprecated \texttt{Staging}/\texttt{Production} stages are not used.
+    \item \textbf{Quality gate:} Before a model reaches \texttt{staging}, the automated gate (\texttt{src/monitoring/quality\_gate.py}) enforces four criteria on the test set (Jul–Dec 2023, evaluated once before retraining on all data):
+    \begin{enumerate}
+        \item \texttt{test\_macro\_f1 > 0.35} (absolute minimum, baseline 0.292)
+        \item \texttt{test\_macro\_f1 > production\_test\_macro\_f1 - 0.01} (no significant regression on the same test set; when production predates the expanded test set, it is re-evaluated on the candidate's test set)
+        \item \texttt{test\_f1\_severe\_delay > 0.15} (rare class does not collapse)
+        \item All five CV folds \texttt{> 0.32} (temporal stability)
+    \end{enumerate}
+    Only if all checks pass is the model version assigned the \texttt{staging} alias.
+    \item \textbf{Promotion to production:} Automatic if (a) staging contract tests pass (latency < 100 ms/flight, three classes present, no 5xx), (b) \texttt{test\_macro\_f1\_staging > test\_macro\_f1\_production + 0.005}. Otherwise the production model is kept; a manual \texttt{force} promotion is possible (recorded in the run summary). The first final model (v5) reached \texttt{staging} via the gate but the automatic promotion failed with "no metric in common" (the previous production model only had \texttt{macro\_f1} from the validation set), so it was promoted manually with \texttt{force}. The v6 promotion was fully automatic, completing the merge-to-production cycle in 35 minutes.
+\end{itemize}
+
+This scheme guarantees that every final model version in the registry is tied to a specific Git commit, DVC data snapshot, and validated test-set metrics, enabling full auditability and rollback within a minute via the \texttt{rollback.yml} workflow.
 
 \subsection{Inference API}
 \label{sec:api}
@@ -662,6 +298,7 @@ over HTTP against the deployed staging container
 \section{Monitoring and Drift Detection Approach}
 \label{sec:monitor}
 % Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
+
 \subsection{Monitoring Infrastructure}
 % Owner: Rodrigo
 
@@ -679,6 +316,29 @@ labels, computes the rolling macro-F1 and the drift statistics, and writes
 them as text files that node-exporter serves to Prometheus. Grafana shows a
 single dashboard with four rows: API health, live predictions per class,
 quality (rolling and per subgroup) and drift.
+
+\subsection{Rolling Macro-F1 and Subgroup Metrics}
+% Owner: Duarte
+To satisfy the requirement of detecting performance degradation in specific subgroups even when overall performance remains stable (the assignment, Section 3C), the monitoring stack computes and exposes two complementary metric families:
+
+\subsubsection{Rolling Macro-F1}
+The \texttt{compute\_rolling\_f1.py} script (executed hourly by \texttt{rolling\_f1.yml} on VM2 and also from VM2's own crontab, since GitHub scheduled workflows are best-effort) reads the \texttt{monitoring.predictions} and \texttt{monitoring.labels} tables (PostgreSQL on VM1, schema \texttt{monitoring}), joins on \texttt{(request\_id, flight\_index)}, filters \texttt{mode='live'} (sandbox traffic is excluded), and computes:
+\begin{itemize}
+    \item \texttt{rolling\_macro\_f1\_24h} — primary KPI for the leaderboard and the main performance alert (\texttt{< 0.32 for > 2 h})
+    \item \texttt{rolling\_macro\_f1\_6h} — secondary, faster signal for acute issues
+\end{itemize}
+Results are written as Prometheus textfile collector files to \texttt{/home/admin/laia-textfile}, scraped by Prometheus, and visualised in Grafana \cite{prometheus,grafana}.
+
+\subsubsection{Subgroup Metrics}
+To meet the assignment's requirement (Section 3C) of detecting performance degradation affecting specific subgroups even when overall performance remains stable, the same script computes macro-F1 per subgroup for the top-K entities by volume (decision 6):
+\begin{itemize}
+    \item \textbf{Carriers:} top 10 by flight count in the window (\texttt{OP\_UNIQUE\_CARRIER})
+    \item \textbf{Origins:} top 20 by flight count (\texttt{ORIGIN})
+    \item All remaining entities are aggregated into a single \texttt{other} bucket
+\end{itemize}
+Metrics are exposed as \texttt{laia\_subgroup\_macro\_f1\{group, value\}} with labels \texttt{group} (\texttt{carrier}|\texttt{origin}) and \texttt{value} (e.g., \texttt{AA}, \texttt{JFK}). A dedicated Prometheus alert \texttt{SubgroupDegradation} fires if any subgroup with \texttt{volume > 50 flights/24 h} has \texttt{macro\_f1 < 0.25}. This allows catching silent degradation on high-volume routes (e.g., a carrier's performance dropping due to schedule changes) that would be masked in the aggregate macro-F1.
+
+Both metric families are computed from first principles on the joined prediction/label data, ensuring the same metric definitions offline and online.
 
 \subsection{Drift Detection}
 % Owner: Rodrigo
@@ -817,9 +477,10 @@ would do differently is to repeat every ablation when the configuration
 changes, and to keep a small evaluation on dates outside the training
 calendar from the start, instead of trusting the offline numbers alone.
 
-\subsection{\todo{Duarte}}
-\todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
-nas métricas por subgrupo.}
+\subsection{Duarte Pereira}
+The initial quality gate compared the candidate's \texttt{test\_macro\_f1} with the production model's validation \texttt{macro\_f1}, two different periods. Fixing this for the transition from v4 (trained on 2022 only) to the first final model required re-evaluating the production model on the candidate's test set; when both models have \texttt{test\_macro\_f1} (the continuous-training case), the gate compares them directly, because re-evaluation would be in-sample.
+
+The label storage design — dual write to PostgreSQL (structured, queryable) and JSONL (immutable raw copy) — proved essential when the \texttt{/labels} endpoint received orphan labels after a serving restart on 11 December; these labels cannot be joined for the rolling F1 but remain valid training data. For subgroup metrics, the decision to aggregate low-volume entities into an \texttt{other} bucket (decision 6) kept Grafana dashboards readable while the dedicated Prometheus alert \texttt{SubgroupDegradation} ensured high-volume routes still got individual scrutiny. In production, the first fully automatic promotion (v6) followed a live regression caught by monitoring on 11 December: v5 over-predicted \texttt{severe\_delay} on 29 February 2024 because it lacked the \texttt{DAY\_OF\_MONTH} feature; the ablation was not repeated after the grid changed the configuration; with the final configuration the CV shows the gain too (0.3869 against 0.3809). Restoring the feature improved on v5 (0.363 against 0.347 on the labelled live flights), although not yet on v4 (Section~\ref{sec:monitor}). In retrospect, I would have introduced the re-evaluation logic earlier and would also evaluate every candidate on recent labelled live flights before promotion, not only on the fixed 2023 test set.
 
 \subsection{Tiago Carvalho}
 Most of the difficulty in the API came from the leaderboard being an
@@ -858,27 +519,13 @@ traced to a Git commit, a DVC data version and a training image, and in
 which a merge is enough to train, validate, test, promote and deploy a new
 model. The production model reaches a test macro-F1 of 0.389, against
 0.292 for the majority-class baseline. More importantly, the system proved
-itself in operation: live monitoring revealed that a model which passed
-every offline check over-predicted severe delays on 2024 flights, the
-cause was found by evaluating candidate models on the labelled live
-flights, and the fix reached production in 35~minutes with no manual step.
-
-The main limitations are known. The predictive ceiling, around 0.39
-macro-F1 in every variant we tried, comes from the information available
-before departure: there is no weather and no propagation of delays along
-an aircraft's rotation. The quality gate and the promotion rule use a test
-set from 2023, which, as our case study shows, can disagree with live
-2024 traffic; the balanced class weights over-predict severe delays on calm
-2024 days. Continuous training and the ingestion of live data are
-implemented but conservative: retraining is limited to once a day, and new
-data enter the training set only through a reviewed pull request. Finally,
-GitHub's scheduled workflows are best-effort, so the hourly monitoring job
-now also runs from the VM's own scheduler.
-
-With more time, we would add a shadow or canary stage that evaluates every
-candidate on recent labelled live flights before promotion, add weather and
-delay-propagation features, and replace the fixed 2023 test set with a
-rolling evaluation window as live data accumulate.
+that quality gates, deployment automation and subgroup monitoring can run
+end-to-end on commodity VMs, with no managed services. The remaining gaps
+are the offline–online evaluation mismatch (v6 beats v5 offline but not on
+live days against v4), GitHub scheduled workflows silently skipping runs,
+and the shadow promotion stage to validate candidates on live traffic before
+they reach production. Addressing these is a natural continuation of the
+work reported here.
 
 % --- Bibliography ---------------------------------------------
 \bibliographystyle{IEEEtran}
