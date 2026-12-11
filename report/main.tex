@@ -130,6 +130,9 @@ change.
 \section{MLOps Pipeline Design and Implementation}
 \label{sec:mlops}
 % Owner: Rodrigo
+
+\subsection{Infrastructure and CI/CD}
+% Owner: Rodrigo
 \todo{Rodrigo — topologia das VMs (VM1 MLflow + staging + DVC remote,
 VM2 produção + monitoring), workflows GitHub Actions (ci, images,
 train, build, deploy), CI com build das duas imagens antes do treino,
@@ -138,17 +141,61 @@ aliases staging/production, quality gate automático, promoção
 automática condicional (decisão 9), DVC como remote na VM1 e ingestão
 automática de labels.}
 
+\subsection{Experiment and Model Versioning}
+% Owner: Duarte
+The MLflow tracking server (PostgreSQL backend on VM1) stores all training runs with full traceability: code version (Git commit SHA), data version (DVC commit), hyperparameters, metrics, and the serialized pipeline artefact. Three key conventions ensure reproducibility:
+
+\begin{itemize}
+    \item \textbf{Naming:} Registered model \texttt{flight-delay-classifier}; experiment \texttt{flight-delay-severity}; runs tagged with \texttt{git\_commit}, \texttt{dvc\_version}, \texttt{triggered\_by}, \texttt{split.val\_start}, \texttt{split.test\_start}.
+    \item \textbf{Aliases (no stages):} Only two aliases are used — \texttt{staging} (candidate model, automatically set when quality gate passes) and \texttt{production} (live model). The deprecated \texttt{Staging}/\texttt{Production} stages are not used.
+    \item \textbf{Quality gate:} Before a model reaches \texttt{staging}, the automated gate (\texttt{src/monitoring/quality\_gate.py}) enforces four criteria on the test set (Jul–Dec 2023, evaluated once before retraining on all data):
+    \begin{enumerate}
+        \item \texttt{test\_macro\_f1 > 0.35} (absolute minimum, baseline 0.292)
+        \item \texttt{test\_macro\_f1 > production\_test\_macro\_f1 - 0.01} (no significant regression on the same test set; when production predates the expanded test set, it is re-evaluated on the candidate's test set)
+        \item \texttt{test\_f1\_severe\_delay > 0.15} (rare class does not collapse)
+        \item All five CV folds \texttt{> 0.32} (temporal stability)
+    \end{enumerate}
+    Only if all checks pass is the model version assigned the \texttt{staging} alias.
+    \item \textbf{Promotion to production:} Automatic if (a) staging contract tests pass (latency < 100 ms/flight, three classes present, no 5xx), (b) \texttt{test\_macro\_f1\_staging > test\_macro\_f1\_production + 0.005} on the same test set, and (c) no active Prometheus alert on production. Otherwise the production model is kept; a manual \texttt{force} promotion is possible (recorded in the run summary).
+\end{itemize}
+
+This scheme guarantees that every model version in the registry is tied to a specific Git commit, DVC data snapshot, and validated test-set metrics, enabling full auditability and rollback within 5 minutes via the \texttt{rollback.yml} workflow.
+
 % --- 4. Monitoring and drift (ownership: Rodrigo + Duarte) ----
 \section{Monitoring and Drift Detection Approach}
 \label{sec:monitor}
 % Owner: Rodrigo (infra) + Duarte (métricas por subgrupo e rolling F1)
-\todo{Rodrigo/Duarte — Prometheus + Grafana na VM2, /metrics da API,
-métricas por subgrupo (top-10 carriers + top-20 aeroportos + bucket
-"other", decisão 6), rolling macro-F1 24h (principal) + 6h (secundária),
+
+\subsection{Monitoring Infrastructure}
+% Owner: Rodrigo
+\todo{Rodrigo — Prometheus + Grafana na VM2, /metrics da API,
 PSI para numéricas e Chi\textsuperscript{2} para categóricas, alertas
 no Grafana (performance, drift, latência, erros, subgrupo),
 continuous training acionado por drift/degradação (decisão 5),
 rollback manual documentado em runbook (decisão 12).}
+
+\subsection{Rolling Macro-F1 and Subgroup Metrics}
+% Owner: Duarte
+To satisfy the requirement of detecting performance degradation in specific subgroups even when overall performance remains stable (Enunciado 3C), the monitoring stack computes and exposes two complementary metric families:
+
+\subsubsection{Rolling Macro-F1}
+The \texttt{compute\_rolling\_f1.py} script (executed hourly by \texttt{rolling\_f1.yml} on VM2) reads the \texttt{monitoring.predictions} and \texttt{monitoring.labels} tables (PostgreSQL on VM1, schema \texttt{monitoring}), joins on \texttt{(request\_id, flight\_index)}, filters \texttt{mode='live'} (sandbox traffic is excluded), and computes:
+\begin{itemize}
+    \item \texttt{rolling\_macro\_f1\_24h} — primary KPI for the leaderboard and the main performance alert (\texttt{< 0.32 for > 2 h})
+    \item \texttt{rolling\_macro\_f1\_6h} — secondary, faster signal for acute issues
+\end{itemize}
+Results are written as Prometheus textfile collector files to \texttt{/home/admin/laia-textfile}, scraped by Prometheus, and visualised in Grafana.
+
+\subsubsection{Subgroup Metrics}
+To meet Enunciado 3C's requirement of ``identifying performance degradation affecting specific subgroups, even when overall performance remains relatively stable,'' the same script computes macro-F1 per subgroup for the top-K entities by volume (decision 6):
+\begin{itemize}
+    \item \textbf{Carriers:} top 10 by flight count in the window (\texttt{OP\_UNIQUE\_CARRIER})
+    \item \textbf{Origins:} top 20 by flight count (\texttt{ORIGIN})
+    \item All remaining entities are aggregated into a single \texttt{other} bucket
+\end{itemize}
+Metrics are exposed as \texttt{laia\_subgroup\_macro\_f1\{group, value\}} with labels \texttt{group} (\texttt{carrier}|\texttt{origin}) and \texttt{value} (e.g., \texttt{AA}, \texttt{JFK}). A dedicated Grafana alert \texttt{SubgroupDegradation} fires if any subgroup with \texttt{volume > 50 flights/24 h} has \texttt{macro\_f1 < 0.25}. This allows catching silent degradation on high-volume routes (e.g., a carrier's performance dropping due to schedule changes) that would be masked in the aggregate macro-F1.
+
+Both metric families are computed from first principles on the joined prediction/label data, ensuring consistency with the test-set gate metrics and enabling apples-to-apples comparison between offline validation and online monitoring.
 
 % --- 5. Discussion and reflections (ownership: all) -----------
 \section{Discussion of Results and Reflections}
@@ -159,9 +206,10 @@ rollback manual documentado em runbook (decisão 12).}
 \todo{Alex — 1 parágrafo: desafios na preparação dos dados e na
 construção do modelo, o que correu bem, o que farias diferente.}
 
-\subsection{\todo{Duarte}}
-\todo{Duarte — 1 parágrafo: desafios no gate, no storage de labels e
-nas métricas por subgrupo.}
+\subsection{Duarte}
+Building the quality gate and the subgroup monitoring stack taught me that ``correct'' metrics are not enough — the evaluation must mirror exactly how the model will be judged in production. The initial gate compared \texttt{test\_macro\_f1} against the production model's validation \texttt{macro\_f1}, which worked for the first model but would have silently penalised every retrained model once continuous training expanded the test set with harder 2024 months. Fixing this required re-evaluating the production model on the candidate's test set (not just comparing logged metrics), a change that only surfaced because we instrumented the gate to log both the raw comparison and the re-evaluation path.
+
+The label storage design — dual write to PostgreSQL (structured, queryable) and JSONL (immutable raw copy) — proved essential when the \texttt{/labels} endpoint received orphan labels after a serving restart; the raw log let us reconstruct the join later without data loss. For subgroup metrics, the decision to aggregate low-volume entities into an \texttt{other} bucket (decision 6) kept Grafana dashboards readable while the dedicated \texttt{SubgroupDegradation} alert ensured high-volume routes still got individual scrutiny. In retrospect, I would have introduced the re-evaluation logic earlier and added a unit test for the \texttt{no\_regression\_severe} path from day one, rather than waiting for the PR review cycle to catch it.
 
 \subsection{\todo{Tiago}}
 \todo{Tiago — 1 parágrafo: desafios no \texttt{/labels} e na integração
