@@ -57,13 +57,24 @@
 
 % --- Abstract -------------------------------------------------
 \begin{abstract}
-\todo{Rodrigo — 150 a 200 palavras. Problema (classificar severidade de
-atrasos de chegada dos voos BTS 2022--2023 em três classes), motivação,
-arquitetura a muito alto nível (API FastAPI + MLflow + CI/CD + monitoring),
-resultado principal (macro-F1 atingido + contraste com baseline), e o
-que é novo neste trabalho (pipeline único end-to-end + promoção
-automática condicional + drift por subgrupo). Escreve-se por último,
-quando tudo o resto estiver fechado.}
+% Draft (11 Dec): re-read once every chapter is final.
+We present an end-to-end MLOps system that classifies the arrival delay of
+US domestic flights into three classes (on time, moderate, severe) from
+information known before departure, trained on 13.3 million flights from
+the Bureau of Transportation Statistics (2022--2023) and served to a live
+leaderboard. A single scikit-learn pipeline (feature engineering and
+LightGBM) is the only artefact that is trained, registered in MLflow,
+baked into the serving image and deployed. Every merge runs a chain of
+GitHub Actions workflows: training inside a versioned image with
+DVC-tracked data, a quality gate, contract tests against a deployed
+staging API, and a promotion rule that replaces the production model only
+when it is measurably better. Prometheus and Grafana monitor the API,
+the rolling macro-F1 overall and per subgroup, and input and label drift;
+alerts can trigger retraining. The production model reaches a test
+macro-F1 of 0.389 against 0.292 for the majority-class baseline. Live
+monitoring caught a regression that offline evaluation had missed; it was
+diagnosed on the labelled live flights, fixed, and the corrected model
+was promoted with no manual step.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -72,10 +83,46 @@ MLOps, flight delay prediction, LightGBM, MLflow, drift detection, CI/CD
 
 % --- 0. Introduction (ownership: Rodrigo) ---------------------
 \section{Introduction}
-\todo{Rodrigo — 1 página. Contexto (BTS, 2022--2023, classes
-\texttt{on\_time}/\texttt{moderate\_delay}/\texttt{severe\_delay}), o
-critério do enunciado (robustez e automação antes de performance), a
-estrutura do documento (secção a secção).}
+Flight delays are costly for airlines and passengers, and an early estimate
+of how late a flight will arrive is useful long before departure. This
+project frames the problem as three-class classification of the arrival
+delay of US domestic flights: \texttt{on\_time} (less than 15~minutes),
+\texttt{moderate\_delay} (15 to 59~minutes) and \texttt{severe\_delay}
+(60~minutes or more), using only information available before the
+scheduled departure. The data are the Bureau of Transportation Statistics
+on-time performance records for 2022 and 2023~\cite{bts2023}: 13.3~million
+flights after removing cancelled and diverted ones, with severe delays in
+about 7\,\% of them. Macro-F1 is the main metric, so that the two delay
+classes weigh as much as the majority class.
+
+The assignment puts the engineering first: reproducibility, automation,
+reliability and monitoring are valued over predictive performance. The
+model is served through an inference API that an external leaderboard
+calls with batches of 2024 flights, in a \emph{sandbox} mode and in a
+\emph{live} mode whose true delays arrive hours later through a
+\texttt{/labels} endpoint. This setting brings the problems a real
+deployment has: delayed labels, data from a period the model never saw,
+an endpoint that must not go down, and the need to change the model
+without breaking it.
+
+Our design rests on three choices. First, one artefact: a single
+scikit-learn pipeline contains the feature engineering and the classifier,
+so training and serving cannot diverge. Second, every change goes through
+the same automated path, from a pull request to training in a versioned
+image, a quality gate, contract tests on a deployed staging API and a
+conditional promotion to production. Third, production is watched: live
+macro-F1, per-subgroup metrics and drift are computed every hour, and
+alerts can trigger retraining.
+
+The rest of the paper follows the system. Section~\ref{sec:data} describes
+the dataset and its preprocessing, and Section~\ref{sec:model} the model
+and the training strategy, including temporal cross-validation.
+Section~\ref{sec:mlops} covers the infrastructure, CI/CD, experiment
+tracking, model versioning and the inference API. Section~\ref{sec:monitor}
+presents monitoring and drift detection, with a regression caught in
+production as a case study. Section~\ref{sec:discussion} discusses the
+results and the challenges each team member faced, and the last section
+concludes.
 
 % --- 1. Dataset and preprocessing (ownership: Alex) -----------
 \section{Dataset and Preprocessing Steps}
@@ -349,8 +396,31 @@ before promotion, not only on the 2023 test set.
 
 % --- 6. Conclusion (ownership: Rodrigo) -----------------------
 \section{Conclusion}
-\todo{Rodrigo — meia página. O que foi entregue, limitações conhecidas
-(as do Plano B), próximos passos se tivéssemos mais tempo.}
+We delivered an MLOps system in which every model in production can be
+traced to a Git commit, a DVC data version and a training image, and in
+which a merge is enough to train, validate, test, promote and deploy a new
+model. The production model reaches a test macro-F1 of 0.389, against
+0.292 for the majority-class baseline. More importantly, the system proved
+itself in operation: live monitoring revealed that a model which passed
+every offline check over-predicted severe delays on 2024 flights, the
+cause was found by evaluating candidate models on the labelled live
+flights, and the fix reached production in 36~minutes with no manual step.
+
+The main limitations are known. The predictive ceiling, around 0.39
+macro-F1 in every variant we tried, comes from the information available
+before departure: there is no weather and no propagation of delays along
+an aircraft's rotation. The quality gate and the promotion rule use a test
+set from 2023, which, as our case study shows, can disagree with live
+2024 traffic. Continuous training and the ingestion of live data are
+implemented but conservative: retraining is limited to once a day, and new
+data enter the training set only through a reviewed pull request. Finally,
+GitHub's scheduled workflows are best-effort, so the hourly monitoring job
+now also runs from the VM's own scheduler.
+
+With more time, we would add a shadow or canary stage that evaluates every
+candidate on recent labelled live flights before promotion, add weather and
+delay-propagation features, and replace the fixed 2023 test set with a
+rolling evaluation window as live data accumulate.
 
 % --- Bibliography ---------------------------------------------
 \bibliographystyle{IEEEtran}
