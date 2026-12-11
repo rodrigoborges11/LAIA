@@ -157,15 +157,17 @@ types (\texttt{category}, \texttt{float32}): the whole dataset takes about
 0.5\,GiB in memory, so the model can be trained on all of it.
 
 \subsection{Leakage Rules}
-Only information known before the scheduled departure may be used. Every
-column describing what happened afterwards is forbidden: the actual departure
+For the flight being predicted, only information known before its
+scheduled departure may be used. Outcomes of \emph{earlier} flights are
+allowed, as suggested at the checkpoint, and are used by the historical
+features of Section~\ref{sec:history}. Every column describing what happened
+to the flight itself afterwards is forbidden: the actual departure
 (\texttt{DepTime}, \texttt{DepDelay}, \dots), taxi and flight times
 (\texttt{TaxiOut}, \texttt{WheelsOff}, \texttt{AirTime}, \dots), the actual
 arrival (\texttt{ArrTime}, \texttt{ArrDel15}, \dots), the delay causes
 (\texttt{CarrierDelay}, \texttt{WeatherDelay}, \dots) and every cancellation
-and diversion field. \texttt{ARR\_DELAY} is read only to build the target (and,
-under a strict time rule, the historical features of
-Section~\ref{sec:history}); it never reaches the classifier. Two fields known
+and diversion field. \texttt{ARR\_DELAY} is read only to build the target and those
+historical features; it never reaches the classifier directly. Two fields known
 in advance were also left out: \texttt{TAIL\_NUM}, because the aircraft can be
 swapped and it has 6\,349 values, and \texttt{OP\_CARRIER\_FL\_NUM}, an
 identifier with little information of its own.
@@ -521,7 +523,8 @@ retention of the monitoring tables: older rows are exported to Parquet,
 pushed to DVC, and only then deleted from PostgreSQL. By the submission it
 had only been run by hand in dry-run mode (on 10 December it counted 14\,000
 new labelled flights and changed nothing), because GitHub skipped its
-scheduled runs; no ingestion branch has been merged.
+scheduled runs; no ingestion branch has been merged. Running it from VM1's
+own crontab, as was done for monitoring, would fix this.
 
 \subsection{Experiment and Model Versioning}
 % Owner: Duarte
@@ -555,10 +558,11 @@ From \texttt{staging}, the Promote workflow decides on production as
 described in the previous subsection. In practice it went both ways: v5
 passed the gate but the automatic promotion refused it (``no metric in
 common'', as v4 only had a validation score), so it was promoted by hand with
-\texttt{force}; v6 went from merge to production in 35~minutes with no manual
+\texttt{force}, as an exception: it had all of 2023, the closest data to the
+2024 traffic, and the plan was to roll back if it did worse live; v6 went from merge to production in 35~minutes with no manual
 step. Because every final version carries its commit, data version and test
-metrics, a rollback only has to point the alias back, which takes about a
-minute.
+metrics, a rollback only has to point the alias back. It was tested on 9 December:
+back to v4 in 63~s, and undone in 77~s.
 
 Fig.~\ref{fig:mlflow} shows the registry at the time of the submission:
 versions 1 to 4 from the baseline phase (10 November), v5 (10 December) and
@@ -643,7 +647,8 @@ and the storage (against SQLite).
 \includegraphics[width=\textwidth]{figures/grafana_quality_2026-12-11.png}
 \caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
 and 6~h with the offline score of the production model (left), and the
-24-hour macro-F1 per carrier (middle) and per origin airport (right).}
+24-hour macro-F1 per carrier (middle) and per origin airport (right).
+Dashboard titles are in Portuguese, the team's working language.}
 \label{fig:quality}
 \end{figure*}
 
@@ -718,14 +723,19 @@ for the categorical features but not alerted on: with thousands of flights a
 day almost any difference is significant, whereas PSI measures how large the
 shift is. The PSI of the true labels detects label shift (more delays than
 in training). Day of week and month are excluded, since a 24-hour window
-always looks drifted against a whole year.
+always looks drifted against a whole year. Distance and scheduled elapsed
+time are not monitored on their own: they are almost fixed by the route,
+which origin and destination already cover; binning them by the training
+quantiles would add them.
 
 PSI must be read with knowledge of how the traffic arrives. The leaderboard
 sends flights in departure-time order, so a few hours of traffic cover only
 part of the day, and the departure-hour PSI exceeded 0.25 on 11~December
 although nothing had changed in the population (Fig.~\ref{fig:drift}).
 Carrier, origin and destination stayed close to zero, and the PSI of the
-labels stayed below 0.005, so there was no label shift.
+labels stayed below 0.005, so there was no label shift. Comparing the
+departure hour only once the window covers a full day, or not alerting on
+it, would remove this false alarm.
 
 \subsection{Alerting and Continuous Training}
 % Owner: Rodrigo
@@ -829,7 +839,10 @@ where v6 beats v4 is the 2023 test set (0.389 against 0.380), and that
 comparison favours v6, because the v6 model scored on the test had seen
 January--June 2023 and v4 had seen only 2022.
 
-Fig.~\ref{fig:liveF1} shows the four days.
+Fig.~\ref{fig:liveF1} shows the four days. The leaderboard agrees: on
+the afternoon of 11 December the team was 16th, with a macro-F1 of 0.29,
+well below the offline 0.389. It also showed only 128 evaluations for our
+endpoint, a number we could not fully explain before the submission.
 
 \begin{figure}[!htbp]
 \centering
@@ -938,10 +951,14 @@ set from 2023, which, as our case study shows, can disagree with live
 implemented but conservative: retraining is limited to once a day, and new
 data enter the training set only through a reviewed pull request. Finally,
 GitHub's scheduled workflows are best-effort, so the hourly monitoring job
-now also runs from the VM's own scheduler.
+now also runs from the VM's own scheduler. The PostgreSQL password is
+still the default one; access is limited to the two VMs, and moving it to a
+secret is the next step.
 
 With more time, we would add a shadow or canary stage that evaluates every
-candidate on recent labelled live flights before promotion, add weather and
+candidate on recent labelled live flights before promotion, tune the
+decision threshold of \texttt{severe\_delay} (or calibrate the
+probabilities) to cut false alarms on calm days, add weather and
 delay-propagation features, and replace the fixed 2023 test set with a
 rolling evaluation window as live data accumulate.
 
