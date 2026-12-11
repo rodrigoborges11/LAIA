@@ -91,11 +91,18 @@ Há ainda uma feature opcional, `HOLIDAY_DAYS` (`--holidays`): os dias, com sina
   | v4: só 2022, com `DAY_OF_MONTH`, modelo pequeno | 0,3802 | 0,364 | 0,314 | 24 % |
   | v4 sem `DAY_OF_MONTH` | 0,3724 | 0,353 | 0,230 | 42 % |
   | Tamanho do v4, 2022+2023, sem `DAY_OF_MONTH` | 0,3755 | 0,346 | 0,218 | 42 % |
+  | Tamanho do v4, até jun 2023, sem `DAY_OF_MONTH` | 0,3755 | 0,350 | 0,233 | 41 % |
+  | Tamanho do v4, 2022+2023, com `DAY_OF_MONTH` | 0,3823 | 0,356 | 0,271 | 28 % |
   | Sem dia da semana / sem dia da semana nem mês | 0,3745 / 0,3678 | 0,338 / 0,319 | 0,265 / 0,248 | 37 % / 49 % |
   | Mais regularização (`min_child_samples` 2000) | 0,3753 | 0,344 | 0,215 | 42 % |
   | **v5 com `DAY_OF_MONTH` (a configuração nova)** | **0,3886** | **0,363** | **0,306** | 22 % |
+  | Nova + `HOLIDAY_DAYS` | 0,3876 | 0,366 | 0,331 | 20 % |
+  | Nova sem pesos nas classes | 0,3224 | 0,294 | 0,297 | 0 % |
+  | Nova com pesos à raiz quadrada do `balanced` | 0,3950 | 0,330 | 0,362 | 2 % |
 
-  Só o `DAY_OF_MONTH` separa os modelos que falham a 29 fev dos que não falham: nem o tamanho do modelo, nem a regularização, nem os dados de 2023, nem tirar o calendário. A CV de 7 Dez media o efeito em fev–jun 2023, meses que o treino já tinha visto noutro ano; um dia que nunca existiu no treino (29 de fevereiro) mostrou o contrário. Avaliação feita à mão a 11 Dez, com os voos live exportados do Postgres (só leitura).
+  Os feriados ficam desligados: +0,003 em live e −0,001 no teste, abaixo da margem de 0,005. Sem pesos o modelo nunca prevê `severe_delay`. Os pesos à raiz quadrada mostram o perigo de escolher pelo teste: o melhor teste de todos (0,395), mas −0,033 em live, porque quase deixa de prever `severe_delay`.
+
+  Só o `DAY_OF_MONTH` separa os modelos que falham a 29 fev dos que não falham: nem o tamanho do modelo, nem a regularização, nem os dados de 2023, nem tirar o calendário. A CV de 7 Dez media o efeito em fev–jun 2023, meses que o treino já tinha visto noutro ano; um dia que nunca existiu no treino (29 de fevereiro) mostrou o contrário. Avaliação feita à mão a 11 Dez, com os voos live exportados do Postgres (só leitura); as 13 variantes estão no MLflow como runs só com métricas, tag `experiment=live_eval` (o v4 real não precisou: a variante "só 2022, com `DAY_OF_MONTH`" reproduz os números dele exatamente).
 - **`DISTANCE` e `CRS_ELAPSED_TIME` quase não contam** (0,4 % juntas). Se uma run sem elas der o mesmo resultado, saem, e a API fica com menos campos.
 
 **Campos obrigatórios na API:** `FL_DATE`, `OP_UNIQUE_CARRIER`, `ORIGIN`, `DEST`. Os restantes podem faltar e ficam como valores em falta, que o LightGBM trata nativamente.
