@@ -821,7 +821,11 @@ labels (middle), and live flights and labels in the last 24~hours (right).}
 \subsection{Alerting and Continuous Training}
 % Owner: Rodrigo
 
-Alerts are Prometheus rules, routed by Alertmanager (Table~\ref{tab:alerts}).
+Alerts are Prometheus rules (Table~\ref{tab:alerts}), visible on the
+Prometheus alerts page and in Grafana. Alertmanager runs and can send them
+by email, but no mail account was configured, so in this deployment the
+alerts are watched on the dashboards, and continuous training reads them
+from Prometheus directly.
 The quality and drift rules only count while their input files are less
 than 2~h old; a separate \texttt{MonitoringStale} alert fires when the
 hourly job stops, so a broken pipeline cannot hide behind silent alerts.
