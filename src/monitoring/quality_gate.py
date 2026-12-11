@@ -227,7 +227,7 @@ def evaluate_gate(
         # Re-evaluate production on candidate's test set (valid for v4 vs first final)
         resolved_data_path = data_path or "data/processed/flights.parquet"
 
-        prod_macro_f1, prod_severe_f1, error = evaluate_production_on_test_set(
+        prod_macro_f1, _, error = evaluate_production_on_test_set(
             client, model_name, resolved_data_path, test_start
         )
 
