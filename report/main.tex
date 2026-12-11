@@ -521,7 +521,8 @@ retention of the monitoring tables: older rows are exported to Parquet,
 pushed to DVC, and only then deleted from PostgreSQL. By the submission it
 had only been run by hand in dry-run mode (on 10 December it counted 14\,000
 new labelled flights and changed nothing), because GitHub skipped its
-scheduled runs; no ingestion branch has been merged.
+scheduled runs; no ingestion branch has been merged. Running it from VM1's
+own crontab, as was done for monitoring, would fix this.
 
 \subsection{Experiment and Model Versioning}
 % Owner: Duarte
@@ -555,10 +556,11 @@ From \texttt{staging}, the Promote workflow decides on production as
 described in the previous subsection. In practice it went both ways: v5
 passed the gate but the automatic promotion refused it (``no metric in
 common'', as v4 only had a validation score), so it was promoted by hand with
-\texttt{force}; v6 went from merge to production in 35~minutes with no manual
+\texttt{force}, as an exception: it had all of 2023, the closest data to the
+2024 traffic, and the plan was to roll back if it did worse live; v6 went from merge to production in 35~minutes with no manual
 step. Because every final version carries its commit, data version and test
-metrics, a rollback only has to point the alias back, which takes about a
-minute.
+metrics, a rollback only has to point the alias back. It was tested on 9 December:
+back to v4 in 63~s, and undone in 77~s.
 
 Fig.~\ref{fig:mlflow} shows the registry at the time of the submission:
 versions 1 to 4 from the baseline phase (10 November), v5 (10 December) and
@@ -729,7 +731,9 @@ sends flights in departure-time order, so a few hours of traffic cover only
 part of the day, and the departure-hour PSI exceeded 0.25 on 11~December
 although nothing had changed in the population (Fig.~\ref{fig:drift}).
 Carrier, origin and destination stayed close to zero, and the PSI of the
-labels stayed below 0.005, so there was no label shift.
+labels stayed below 0.005, so there was no label shift. Comparing the
+departure hour only once the window covers a full day, or not alerting on
+it, would remove this false alarm.
 
 \subsection{Alerting and Continuous Training}
 % Owner: Rodrigo
@@ -833,7 +837,10 @@ where v6 beats v4 is the 2023 test set (0.389 against 0.380), and that
 comparison favours v6, because the v6 model scored on the test had seen
 January--June 2023 and v4 had seen only 2022.
 
-Fig.~\ref{fig:liveF1} shows the four days.
+Fig.~\ref{fig:liveF1} shows the four days. The leaderboard agrees: on
+the afternoon of 11 December the team was 16th, with a macro-F1 of 0.29,
+well below the offline 0.389. It also showed only 128 evaluations for our
+endpoint, a number we could not fully explain before the submission.
 
 \begin{figure}[!htbp]
 \centering
@@ -942,7 +949,9 @@ set from 2023, which, as our case study shows, can disagree with live
 implemented but conservative: retraining is limited to once a day, and new
 data enter the training set only through a reviewed pull request. Finally,
 GitHub's scheduled workflows are best-effort, so the hourly monitoring job
-now also runs from the VM's own scheduler.
+now also runs from the VM's own scheduler. The PostgreSQL password is
+still the default one; access is limited to the two VMs, and moving it to a
+secret is the next step.
 
 With more time, we would add a shadow or canary stage that evaluates every
 candidate on recent labelled live flights before promotion, tune the
