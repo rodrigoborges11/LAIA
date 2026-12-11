@@ -10,6 +10,7 @@ data/raw/*.csv (24 meses, BTS)
        ├─ scripts/make_samples.py → tests/data/ci_sample.csv · data/processed/dev_sample.parquet
        ├─ scripts/eda.py          → resumo dos dados
        └─ python -m pipeline.train → run no MLflow (pipeline + métricas + matriz de confusão)
+            └─ --final → CV + teste jul–dez 2023 uma vez + retreino em 2022+2023 (o modelo registado)
 ```
 
 Os comandos estão no README. Tudo o que tem aleatoriedade usa seed 42, por isso as amostras e os modelos saem iguais em cada execução.
@@ -116,7 +117,7 @@ Treino 2022 · validação jan–jun 2023 · teste jul–dez 2023 (`temporal_spl
 - A avaliação usa anos seguintes, por isso a validação tem de ser feita "no futuro" em relação ao treino. Um split aleatório misturava dias vizinhos entre treino e validação e dava resultados otimistas.
 - 2022 cobre um ano inteiro de sazonalidade.
 - O teste só se usa uma vez, no fim, e nunca para escolher modelos ou hiperparâmetros.
-- Antes do deploy final, o modelo escolhido é retreinado com 2022 + 2023, para usar os dados mais recentes. Ainda não foi feito.
+- Antes do deploy final, o modelo escolhido é retreinado com 2022 + 2023, para usar os dados mais recentes. É o que faz o `--final` (ver "Modelo final" abaixo).
 
 ## EDA
 
@@ -143,6 +144,20 @@ Um único pipeline scikit-learn, que é o artefacto registado no MLflow e carreg
 - **Referência:** `DummyClassifier(strategy="most_frequent")` no mesmo pipeline, para medir quanto o modelo ganha de facto.
 - **Serialização:** o MLflow guarda o modelo em skops, que, ao contrário do pickle, não executa código arbitrário ao carregar. Em troca, só carrega tipos autorizados, e com nomes exatos (não aceita curingas). A lista está em `SKOPS_TRUSTED_TYPES`, ao lado do pipeline, porque depende dele.
 - **Rastreabilidade:** cada run regista os parâmetros, as métricas, a matriz de confusão, o commit do Git, as datas do split, os dados usados e o tempo de treino.
+
+## Modelo final (`--final`, 11 Dez)
+
+Uma run faz três coisas: a CV temporal; um modelo treinado em 2022 + jan–jun 2023 e avaliado **uma única vez** no teste (jul–dez 2023), com o F1 por classe, a matriz de confusão e o macro-F1 por subgrupo; e um modelo retreinado em 2022 + 2023 completo, que é o registado. Não se regista `macro_f1` de validação, porque jan–jun 2023 está dentro dos dados do modelo registado. Tag `final=true`. Desde o #46, um merge em `src/pipeline/**` ou num `.dvc` corre o Train com `--final`.
+
+| Modelo | Run | CV média ± std | Teste macro | on_time | moderate | severe | accuracy |
+|---|---|---|---|---|---|---|---|
+| v5: 63 · 0,1 · 500, sem `DAY_OF_MONTH` | `1a5db268` | 0,3809 ± 0,0088 | 0,3794 | 0,716 | 0,231 | 0,191 | 0,558 |
+| **v6: 63 · 0,1 · 500, com `DAY_OF_MONTH` (em produção)** | `4192c35d` | **0,3869 ± 0,0070** | **0,3886** | **0,735** | **0,234** | **0,197** | **0,579** |
+
+- **O teste bate com a CV** (0,3886 contra 0,3869, dentro do desvio): a CV temporal estimava bem meses nunca vistos.
+- **Matriz de confusão da v6:** o erro mais comum é o falso alarme. 37 % dos voos `on_time` saem como atrasados, e o modelo prevê `severe` em 19 % dos voos (são 6,3 %). Em troca, apanha 40 % dos `severe` (precisão 0,13) e 32 % dos `moderate` (precisão 0,19). É o efeito dos pesos `balanced`, que o macro-F1 recompensa.
+- **Subgrupos da v6:** companhias de 0,335 (B6) a 0,387 (DL), aeroportos de 0,335 (LGA) a 0,418 (ATL). O `DAY_OF_MONTH` subiu mais os piores (B6 0,313 → 0,335, DFW 0,318 → 0,341). Todos ficam acima de 0,25, o limiar do `SubgroupDegradation`.
+- **Promoção:** a v6 passou o gate e o Promote automático (0,3886 > 0,3794 + 0,005), sem `force`, 35 min do merge do #49 ao deploy.
 
 ## Resultados (validação jan–jun 2023)
 
@@ -209,11 +224,11 @@ Runs de 9 Nov, em MLflow local (a repetir na VM1 para ficarem como evidência):
 ## Limitações e próximos passos
 
 - **Informação limitada:** só se usa o horário. A meteorologia e os atrasos do voo anterior do mesmo avião explicam boa parte dos atrasos, mas não se sabem antes da partida, ou não vêm no pedido da avaliação.
-- **Um único ano de treino:** o modelo pode decorar acontecimentos de 2022. Por isso o `DAY_OF_MONTH` saiu (ver acima).
+- **Poucos anos de treino:** só 2022 e 2023, por isso o modelo pode decorar acontecimentos desses anos. O `DAY_OF_MONTH` saiu por essa razão a 7 Dez, e voltou a 11 Dez quando o live mostrou que sem ele era pior (ver acima).
 - **Experiências a seguir:**
   - ~~sem `DAY_OF_MONTH`~~ (feito: saiu, 7 Dez);
   - sem `DISTANCE` e `CRS_ELAPSED_TIME`;
   - com e sem pesos por classe;
   - features de congestionamento calculadas a partir do horário (voos previstos por aeroporto e hora);
   - ~~feriados~~ (testado: fica desligado, 10 Dez, ver acima).
-- **Antes do deploy final:** retreinar com 2022 + 2023 e avaliar uma única vez no teste.
+- ~~Antes do deploy final: retreinar com 2022 + 2023 e avaliar uma única vez no teste~~ (feito: `--final`, v6, ver "Modelo final").

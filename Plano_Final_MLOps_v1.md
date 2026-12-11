@@ -154,7 +154,7 @@ As médias por companhia, aeroporto e hora vêm do histórico — só sabemos o 
 **Terça 8**
 
 - [x] Escrever o **capítulo 1 "Dataset and preprocessing steps"** do relatório (expande o `docs/dados.md`)
-- [ ] Escrever o **capítulo 2 "Model architecture and training strategy"**: pipeline, CV temporal, features históricas, quality gate, resultados (macro-F1, F1 por classe, matriz de confusão, F1 por subgrupo)
+- [x] Escrever o **capítulo 2 "Model architecture and training strategy"**: pipeline, CV temporal, features históricas, quality gate, resultados (macro-F1, F1 por classe, matriz de confusão, F1 por subgrupo)
 - [x] Experiência extra se sobrar tempo: feriados dos EUA como feature (10 Dez, #47: `--holidays`, +0,0040 na CV, abaixo da margem; fica desligada, ver decisão de 10 Dez)
 
 **Quarta 9**
