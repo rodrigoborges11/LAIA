@@ -64,7 +64,7 @@ information known before departure, trained on 13.3 million flights from
 the Bureau of Transportation Statistics (2022--2023) and served to a live
 leaderboard. A single scikit-learn pipeline (feature engineering and
 LightGBM) is the only artefact that is trained, registered in MLflow,
-baked into the serving image and deployed. Every merge runs a chain of
+baked into the serving image and deployed. Every merge that changes the model or the serving code runs a chain of
 GitHub Actions workflows: training inside a versioned image with
 DVC-tracked data, a quality gate, contract tests against a deployed
 staging API, and a promotion rule that replaces the production model only
@@ -345,15 +345,16 @@ size, regularisation, the 2023 data and the calendar features did not
 separate the failing models from the others; only the day-of-month feature,
 removed by an ablation on 7~December, did. Without it, the model could not
 attach a bad day in the training data to its date and spread it over every
-flight with the same month and weekday. The ablation had been judged on
-cross-validation folds whose months the model had already seen in another
-year, whereas 29~February never appears in the training data.
+flight with the same month and weekday. The ablation had been run with the
+configuration of the time and was not repeated after the hyperparameter
+grid changed it; with the final configuration the cross-validation shows
+the gain too (0.3869 against 0.3809).
 
 Restoring the feature gave a test macro-F1 of 0.3886 and a live macro-F1
 of 0.363 (v5: 0.347). The variant with the best test score (square-root
 class weights, 0.395) was 0.033 worse live, so the choice was made on live
 data. The fix was a one-line change. Its merge trained, gated, tested,
-promoted and deployed the new model (v6) in 36~minutes with no manual step,
+promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
 \begin{figure}[htbp]
@@ -387,7 +388,7 @@ loudly. Building the images before training, deploying staging as a real
 container, and promoting only through contract tests each caught a bug that
 the model metrics would never have shown. Two lessons came from production
 itself. First, offline evaluation is not enough: v5 passed every gate and
-still failed on a day the training data never contained, and only live
+still failed on live flights, and only live
 monitoring and an evaluation on live flights showed why. Second, the
 monitoring needs monitoring: the hourly job silently stopped because GitHub
 skips scheduled workflows, and only an alert on stale metrics revealed it.
@@ -404,7 +405,7 @@ model. The production model reaches a test macro-F1 of 0.389, against
 itself in operation: live monitoring revealed that a model which passed
 every offline check over-predicted severe delays on 2024 flights, the
 cause was found by evaluating candidate models on the labelled live
-flights, and the fix reached production in 36~minutes with no manual step.
+flights, and the fix reached production in 35~minutes with no manual step.
 
 The main limitations are known. The predictive ceiling, around 0.39
 macro-F1 in every variant we tried, comes from the information available
