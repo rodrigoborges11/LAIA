@@ -643,7 +643,8 @@ and the storage (against SQLite).
 \includegraphics[width=\textwidth]{figures/grafana_quality_2026-12-11.png}
 \caption{Grafana, quality row, 10--11 December: rolling macro-F1 over 24~h
 and 6~h with the offline score of the production model (left), and the
-24-hour macro-F1 per carrier (middle) and per origin airport (right).}
+24-hour macro-F1 per carrier (middle) and per origin airport (right).
+Dashboard titles are in Portuguese, the team's working language.}
 \label{fig:quality}
 \end{figure*}
 
@@ -718,7 +719,10 @@ for the categorical features but not alerted on: with thousands of flights a
 day almost any difference is significant, whereas PSI measures how large the
 shift is. The PSI of the true labels detects label shift (more delays than
 in training). Day of week and month are excluded, since a 24-hour window
-always looks drifted against a whole year.
+always looks drifted against a whole year. Distance and scheduled elapsed
+time are not monitored on their own: they are almost fixed by the route,
+which origin and destination already cover; binning them by the training
+quantiles would add them.
 
 PSI must be read with knowledge of how the traffic arrives. The leaderboard
 sends flights in departure-time order, so a few hours of traffic cover only
@@ -941,7 +945,9 @@ GitHub's scheduled workflows are best-effort, so the hourly monitoring job
 now also runs from the VM's own scheduler.
 
 With more time, we would add a shadow or canary stage that evaluates every
-candidate on recent labelled live flights before promotion, add weather and
+candidate on recent labelled live flights before promotion, tune the
+decision threshold of \texttt{severe\_delay} (or calibrate the
+probabilities) to cut false alarms on calm days, add weather and
 delay-propagation features, and replace the fixed 2023 test set with a
 rolling evaluation window as live data accumulate.
 
