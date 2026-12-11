@@ -217,7 +217,7 @@ the first baseline the origin and the carrier were the most important features
 (19.2\,\% and 18.5\,\% of the total gain), followed by the departure hour (16\,\%)
 and the month (15\,\%), which is one more reason to monitor performance per
 carrier and per origin airport. The day of the month is also computed; it was
-dropped after an ablation and brought back after the live evaluation
+dropped after an ablation and brought back on 11~December
 (Section~\ref{sec:selection}).
 
 \subsection{Samples and Reproducibility}
@@ -241,10 +241,8 @@ The model is one scikit-learn pipeline,
 classifier~\cite{lightgbm}. Raw BTS columns go in and a delay class comes out.
 The same object is fitted by the training script, registered in MLflow and
 loaded by the API, so training and serving apply exactly the same
-transformation and the API code never computes a feature. MLflow saves it with
-skops, which, unlike pickle, does not run arbitrary code when loading; in
-exchange, every type in the pipeline has to be listed by its exact name
-(\texttt{SKOPS\_TRUSTED\_TYPES}).
+transformation and the API code never computes a feature. MLflow saves it
+with skops, which, unlike pickle, does not run arbitrary code when loading.
 
 LightGBM was chosen for three properties. It handles categorical features
 natively, and at prediction time it maps categories to those seen in
@@ -277,38 +275,16 @@ The group fixed one rule before the experiments: a change to the model
 across folds is about 0.01 and smaller differences are noise.
 
 \emph{Day of the month.} With 11.7\,\% of the gain, \texttt{DAY\_OF\_MONTH}
-looked like the model memorising dates of 2022 that will not repeat (winter
-storms, the operational crisis of December 2022). With the configuration of
-the time (31 leaves, 0.05, 300 trees), removing it lowered the CV mean on the
-full data from 0.3810 to 0.3785, less than the margin, so on 7~December it was
-removed. It was dropped in the training script and not in
-\texttt{add\_features}, so the model in production, which expected it, kept
-working.
-
-The live traffic reversed this decision. The final model without the
-feature (v5) predicted \texttt{severe\_delay} for 41\,\% of the flights of
-29~February 2024, when 6\,\% were severe, and scored a macro-F1 of 0.233 that
-day against 0.314 for the previous model, v4, which used it. Without
-\texttt{DAY\_OF\_MONTH}, the date reaches the model only as month and day of
-week, so for v5 that Thursday is identical to any other Thursday in February.
-The most likely cause is that the model can no longer tie the storms of
-February to their dates (the worst Thursdays in the training data, 24~February
-2022 and 23~February 2023, had 9.8\,\% and 10.9\,\% severe delays against
-6.9\,\% overall) and spreads their risk over every Thursday of the month. The
-group scored 13 variants on the 38\,000 labelled live flights of
-27--29~February 2024: only the day of the month separated the models that
-failed from those that did not; model size, regularisation and the 2023 data
-did not. With the current configuration, adding it back gives 0.363 live
-(v5: 0.347, v4: 0.364) and 0.3886 on the test set (v5: 0.3794). The 7~December
-ablation was never repeated after the grid changed the configuration; with
-the new configuration the CV mean rises from 0.3809 to 0.3869, a gain of
-0.0060, above the margin and more than twice the 0.0025 measured on
-7~December. The feature returned on 11~December because of this CV result,
-by the same rule that had removed it: the live flights were used to find the
-problem and to see which classes the models predicted, not to choose the
-model. None of the other variants was adopted, since none had gone through
-the CV. The lesson is that an ablation has to be repeated when the
-configuration changes.
+looked like the model memorising dates of 2022 that will not repeat. With the
+configuration of the time (31 leaves, 0.05, 300 trees), removing it lowered
+the CV mean from 0.3810 to 0.3785, less than the margin, so on 7~December it
+was removed. On the live flights of 2024 the model without it (v5)
+over-predicted severe delays (Section~\ref{sec:monitor}), and the cause was
+that the ablation had not been repeated after the grid changed the
+configuration: with the final configuration the CV mean is 0.3869 with the
+feature and 0.3809 without it, a gain above the margin. By the same rule
+that had removed it, the feature returned on 11~December. The lesson is that
+an ablation has to be repeated when the configuration changes.
 
 \emph{Hyperparameters.} A small grid (no Optuna, for lack of time) on the
 development sample: \texttt{num\_leaves} $\in \{31, 63\}$,
@@ -320,23 +296,15 @@ edge of the grid, \texttt{num\_leaves}=127 was also tried and gained only
 0.0008. On the full data, both without the day of the month, the winner
 scores 0.3809 against 0.3785 for the previous configuration (31 leaves, 0.05,
 300 trees), a gain of 0.0024, below
-the margin. The group kept the larger configuration: the two are tied within
-the noise, the default had already changed after the grid, so going back
-would also be a change without a gain, and the larger one is the most stable
-across folds (standard deviation 0.0088).
+the margin. The group kept the larger configuration, as the two are tied
+and the larger one is the most stable across folds (standard deviation
+0.0088).
 
-\emph{US federal holidays.} \texttt{HOLIDAY\_DAYS} is the signed number of
-days to the nearest federal holiday ($-2$ two days before, 0 on the day, 1 the
-day after), from the pandas holiday calendar, with observed dates. It sits
-behind a training flag (\texttt{--holidays}) and is off by default, for the
-same reason as the day of the month: a model saved without it must receive
-the same columns. On the full data, without the day of the month, it raised
-the CV mean from 0.3809 to 0.3849 (+0.0040), below the margin; four folds
-improved, the March window, which has no federal holiday, fell, and the
-standard deviation rose from 0.0088 to 0.0099. Checked again with the day of
-the month in the live evaluation, it gave +0.003 live and $-$0.001 on the
-test set, so it stays off. With only two years of training data each holiday
-appears twice, so it remains future work for a longer history.
+\emph{US federal holidays.} \texttt{HOLIDAY\_DAYS}, the signed number of
+days to the nearest federal holiday, raised the CV mean by 0.0040, below the
+margin, so it stays in the code behind a flag (\texttt{--holidays}) and is
+off by default. With only two years of data each holiday appears twice, so
+it remains future work for a longer history.
 
 \begin{table}[t]
 \centering
@@ -361,51 +329,19 @@ Leaves & Rate & Trees & CV mean & CV std \\
 
 \subsection{Historical Features Without Leakage}
 \label{sec:history}
-Five features summarise how flights similar to the one being classified
-behaved in the recent past: the mean arrival delay and the share of severe
-delays (\(\geq 60\) min) of the carrier
-(\texttt{avg\_delay\_carrier\_last\_30d},
-\texttt{pct\_severe\_carrier\_last\_30d}), the mean delay at the origin
-airport (\texttt{avg\_delay\_origin\_last\_30d}), the share of severe
-delays at the origin airport in the scheduled departure hour
-(\texttt{pct\_severe\_origin\_hour\_last\_30d}) and the mean delay of the
-route (\texttt{avg\_delay\_route\_last\_30d}).
-
-They are built from \texttt{ARR\_DELAY}, which is only known after the
-flight lands, so they are allowed only under one invariant: \emph{for a
-flight on day \(t\), a feature only uses flights with a date strictly
-before \(t\)}. Concretely, the window is \([t-30\,\text{d},\, t-1\,\text{d}]\).
-Flights of day \(t\) are excluded entirely, even those that land before the
-classified flight departs, so the rule does not depend on arrival times and
-stays simple to state and to test. The 30-day length was a group decision: 7 days gave a noisy signal and
-90 days blurred the monthly seasonality.
-
-The features are computed in one pass per grouping key
-(\texttt{pipeline/history.py}): flights are first summed per key and day
-(delay minutes, severe flights, flights), and a time-based rolling window
-that excludes its right end (\texttt{rolling("30D", closed="left")}) adds up
-the 30 previous days. A unit test enforces the invariant: setting the delay
-of every flight from day \(t\) onwards to 999 minutes leaves the features of
-all flights up to and including day \(t\) unchanged, while later flights do
-change.
-
-At prediction time the API has no \texttt{ARR\_DELAY}, so the transformer
-also stores, when it is fitted, the tables of the last 30 days of the
-training data, and the API looks the keys up in them. The tables are part of
-the pipeline artifact, so the API depends on no database. A window with fewer
-than 10 flights gives a missing value, the same in training and serving, and
-LightGBM handles it natively.
-
-On the full data the features did not pass the selection rule: the CV mean
-fell from 0.3809 to 0.3769 and the standard deviation rose from 0.0088 to
-0.0296. The cause is that the stored tables age. In training every flight
-sees its own fresh window, but at prediction time it sees the window that
-ended with the training data. With the tables of the previous month the
-features help (June with the tables of May: 0.422, the best fold of all
-runs); with an atypical month they hurt (February with the tables of a stormy
-January: 0.329). The features therefore stay in the code behind a flag,
-disabled by default. They would only pay off with frequent retraining, for
-instance retraining triggered by drift (Section~\ref{sec:monitor}).
+Five features summarise how similar flights behaved in the previous 30
+days: the mean delay and the share of severe delays of the carrier, the mean
+delay at the origin airport, the share of severe delays at the origin in the
+same departure hour, and the mean delay of the route. They are built from
+\texttt{ARR\_DELAY}, so one rule prevents leakage: for a flight on day \(t\),
+only flights from days strictly before \(t\) are used, and a unit test checks
+that changing the delays from day \(t\) onwards does not change any feature
+up to day \(t\). The transformer stores the last 30 days of the training data
+inside the pipeline, so the API needs no database. On the full data they did
+not pass the selection rule (CV mean 0.3769 against 0.3809, with a much
+larger standard deviation): at prediction time the stored tables age, and
+they help after a normal month but hurt after an atypical one. They stay in
+the code behind a flag, and would only pay off with frequent retraining.
 
 \subsection{Final Model and Evaluation}
 \label{sec:final}
@@ -419,10 +355,8 @@ of 2022 and 2023, which is the one registered. No validation macro-F1 is
 logged, because January--June 2023 is inside the training data of the
 registered model. The run is tagged \texttt{final=true}.
 
-The quality gate promotes the registered model to \texttt{staging} only if
-\texttt{test\_macro\_f1} $>$ 0.35, it is not more than 0.01 below the model in
-production, \texttt{test\_f1\_severe\_delay} $>$ 0.15, and every CV fold is
-above 0.32 (Section~\ref{sec:mlops}).
+The registered model then goes through the quality gate described in
+Section~\ref{sec:mlops}.
 
 Table~\ref{tab:results} compares the reference, the first baseline, v5 and
 the final model. The baseline gains 0.09 macro-F1 over the reference: the two
@@ -449,9 +383,8 @@ flights are predicted as delayed, and the model predicts
 \texttt{severe\_delay} for 19\,\% of the flights, three times the true share
 (6.3\,\%). In exchange, it catches 40\,\% of the severe delays and 32\,\% of
 the moderate ones, with a precision of 0.13 and 0.19. A model without the
-weights never predicts \texttt{severe\_delay}: in the live evaluation of
-Section~\ref{sec:selection}, the same configuration without weights scored
-0.322 on the test set. For the macro-F1, these false alarms are worth it.
+weights never predicts \texttt{severe\_delay}: the same configuration
+without weights scored 0.322 on the test set. For the macro-F1, these false alarms are worth it.
 
 \begin{figure}[t]
 \centering
@@ -900,11 +833,13 @@ database the share was 41\,\%.}
 \label{fig:grafana}
 \end{figure}
 
-Scoring thirteen variants on the 38\,000 labelled live flights pointed to
-the day of the month, removed on 7~December (Section~\ref{sec:selection}
-gives the analysis). The decision to bring it back followed the group's CV
-rule (0.3869 against 0.3809, above the 0.005 margin). The fix was a one-line
-change. Its merge trained, gated, tested,
+We scored thirteen variants on the 38\,000 labelled live flights. Model
+size, regularisation, the 2023 data and the calendar features did not
+separate the failing models from the others; only the day of the month,
+removed on 7~December, did. Without it the model cannot tie a bad day in the
+training data to its date, and spreads it over every flight with the same
+month and weekday. The decision to bring it back followed the group's CV
+rule (Section~\ref{sec:selection}). The fix was a one-line change. Its merge trained, gated, tested,
 promoted and deployed the new model (v6) in 35~minutes with no manual step,
 the first fully automatic promotion of a final model.
 
